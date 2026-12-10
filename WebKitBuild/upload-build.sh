@@ -44,6 +44,10 @@ if [[ ! ${GITHUB_SHA:-} =~ ^[0-9a-f]{40}$ || ! ${GITHUB_REPOSITORY:-} =~ ^[A-Za-
 	echo "$0: GITHUB_SHA and GITHUB_REPOSITORY do not name a commit: run in GitHub Actions" >&2
 	exit 2
 fi
+# A prerelease (`1.2.0-rc.1`) is a canary build: clients following stable never
+# take it.
+channel=stable
+[[ ${version%%+*} != *-* ]] || channel=canary
 url=${BUILD_URL:-https://build.stencil.so}
 audience=${BUILD_AUDIENCE:-build.stencil.so}
 manifest=$dir/abkit-build-manifest.txt
@@ -97,16 +101,18 @@ sha256_of() { shasum -a 256 "$1" | cut -d' ' -f1; }
 # per field, then a `file SHA256 SIZE TARGET NAME` line per file, where TARGET
 # is the build service target the file is uploaded for.
 write_manifest() {
-	local spec name size target
+	local spec name size sha256 target
 	local -A seen=()
-	printf 'product abkit\nversion %s\nchannel stable\nsource %s@%s\n' "$version" "$GITHUB_REPOSITORY" "$GITHUB_SHA"
+	printf 'product abkit\nversion %s\nchannel %s\nsource %s@%s\n' "$version" "$channel" "$GITHUB_REPOSITORY" "$GITHUB_SHA"
 	for spec in "$@"; do
 		parse "$spec"
 		name=$(basename "$file")
 		size=$(size_of "$file")
+		sha256=$(sha256_of "$file")
 		target=$platform-$arch
-		if [[ ! $name =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ || ! $target =~ ^[a-z0-9]+(-[a-z0-9_]+)+$ || ! $size =~ ^[1-9][0-9]*$ ]]; then
-			echo "$0: $spec: the name, target or size does not fit the manifest" >&2
+		if [[ ! $name =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ || ! $target =~ ^[a-z0-9]+(-[a-z0-9_]+)+$ ||
+			! $size =~ ^[1-9][0-9]*$ || ! $sha256 =~ ^[0-9a-f]{64}$ ]]; then
+			echo "$0: $spec: the name, target, size or sha256 does not fit the manifest" >&2
 			exit 2
 		fi
 		if [[ -n ${seen[$name]:-} ]]; then
@@ -114,7 +120,7 @@ write_manifest() {
 			exit 2
 		fi
 		seen[$name]=1
-		printf 'file %s %s %s %s\n' "$(sha256_of "$file")" "$size" "$target" "$name"
+		printf 'file %s %s %s %s\n' "$sha256" "$size" "$target" "$name"
 	done
 }
 
@@ -184,7 +190,8 @@ token=$(request --header "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN"
 	"$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$(jq -rn --arg a "$audience" '$a | @uri')")
 token=$(jq -r .value <<<"$token")
 
-created=$(jq -n --arg version "$version" --argjson files "$files" '{version: $version, files: $files}' |
+created=$(jq -n --arg version "$version" --arg channel "$channel" --argjson files "$files" \
+	'{version: $version, channel: $channel, files: $files}' |
 	request --header "Authorization: Bearer $token" \
 		--header "Content-Type: application/json" \
 		--data-binary @- \
