@@ -5,7 +5,8 @@ name: Release
 # `v<version>`, publishes the eight archives as one build of product `abkit` on
 # build.stencil.so with their manifest signed by the Stencil release key in
 # Cloud KMS and its provenance attested (WebKitBuild/upload-build.sh sign, then
-# publish). Run by hand it builds and
+# publish), each archive attested by the build job that made it. Run by hand it
+# builds and
 # tests without publishing, every target or those its `targets` input names.
 # Each archive holds the packaged engine directory as `abkit/`
 # (docs/installing.md).
@@ -111,6 +112,11 @@ jobs:
          matrix: ${{ fromJSON(needs.version.outputs.build) }}
       runs-on: ${{ matrix.os }}
       timeout-minutes: 360
+      # A release's archives get a build provenance attestation.
+      permissions:
+         contents: read
+         id-token: write
+         attestations: write
       env:
          CCACHE_DIR: ${{ github.workspace }}/.ccache
          CCACHE_MAXSIZE: 1500M
@@ -242,6 +248,13 @@ jobs:
                  tar -czf "$ARCHIVE.tar.gz" abkit
               fi
               ls -l abkit-*
+
+         # Attests that this job built the archive a release publishes, before
+         # it leaves the runner.
+         - if: needs.version.outputs.publish == 'true'
+           uses: actions/attest-build-provenance@96278af6caaf10aea03fd8d33a09a777ca52d62f # v3.2.0
+           with:
+              subject-path: dist/abkit-*
 
          - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
            with:
