@@ -275,8 +275,9 @@ jobs:
          - if: runner.os == 'Windows'
            shell: pwsh
            run: |
-              Expand-Archive -Path (Get-Item dist/abkit-*.zip).FullName -DestinationPath dist
-              python WebKitBuild/smoke-engine.py dist/abkit
+              # Exercise GIO's module lookup under a lib ancestor, as in ~/.o2/lib/abkit.
+              Expand-Archive -Path (Get-Item dist/abkit-*.zip).FullName -DestinationPath dist/lib
+              python WebKitBuild/smoke-engine.py dist/lib/abkit
          - if: runner.os == 'macOS'
            run: |
               /usr/bin/arch -x86_64 /usr/bin/true 2>/dev/null || sudo softwareupdate --install-rosetta --agree-to-license

@@ -12,6 +12,7 @@ Usage: smoke-engine.py ENGINE_DIR
 import base64
 import json
 import os
+import socket
 import struct
 import subprocess
 import sys
@@ -154,6 +155,24 @@ class Host:
         return result["ok"]
 
 
+def check_tls(host, block):
+    """The network process must start a TLS handshake, without needing a certificate or Internet access."""
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        listener.settimeout(10)
+        host.call("goto", block=block, url=f"https://127.0.0.1:{listener.getsockname()[1]}/")
+        connection, _ = listener.accept()
+        with connection:
+            connection.settimeout(10)
+            with connection.makefile("rb") as stream:
+                header = stream.read(6)
+    # A TLS handshake record (0x16, 0x03xx, length) followed by ClientHello (0x01).
+    if header[:2] != b"\x16\x03" or header[5:] != b"\x01":
+        raise RuntimeError(f"expected a TLS ClientHello, got {header!r}")
+    print("https: received a TLS ClientHello")
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
@@ -209,6 +228,9 @@ def main():
         if shot["mime"] != "image/png" or not shot["data"] or shot["width"] != 640:
             raise RuntimeError(f"capture: {dict(shot, data=len(shot.get('data', '')))}")
         print(f"capture: {shot['width']}x{shot['height']}, {len(shot['data'])} base64 bytes")
+
+        if os.name == "nt":
+            check_tls(host, block)
 
         host.call("close", block=block)
         host.process.stdin.close()
