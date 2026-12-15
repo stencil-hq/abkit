@@ -64,6 +64,10 @@ std::optional<UTF8CString> XDGDBusProxy::dbusSessionProxy(const char* baseDirect
     if (!m_dbusSessionProxyPath.isNull())
         return m_dbusSessionProxyPath;
 
+    // Without xdg-dbus-proxy the sandbox gets no session bus rather than none of the sandbox.
+    if (!dbusProxyExecutable())
+        return std::nullopt;
+
     const char* dbusAddress = g_getenv("DBUS_SESSION_BUS_ADDRESS");
     if (!dbusAddress)
         return std::nullopt;
@@ -96,6 +100,9 @@ std::optional<UTF8CString> XDGDBusProxy::accessibilityProxy(const char* baseDire
 {
     if (!m_accessibilityProxyPath.isNull())
         return m_accessibilityProxyPath;
+
+    if (!dbusProxyExecutable())
+        return std::nullopt;
 
     m_accessibilityProxyPath = makeProxy(baseDirectory, "a11y-proxy-XXXXXX");
     if (m_accessibilityProxyPath.isNull())
@@ -193,7 +200,7 @@ void XDGDBusProxy::launch(const ProcessLaunchOptions& webProcessLaunchOptions)
     // sandboxed process's application ID, and will break if it's missing.
     int proxyFd = argumentsToFileDescriptor(proxyArgs, "dbus-proxy");
     Vector<UTF8CString> args = {
-        ASCIILiteral { DBUS_PROXY_EXECUTABLE },
+        UTF8CString::unsafeFromUTF8(dbusProxyExecutable()),
         makeString("--args="_s, proxyFd).utf8(),
     };
     auto argv = args.map([](auto& arg) {

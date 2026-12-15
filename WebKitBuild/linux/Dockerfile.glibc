@@ -30,7 +30,7 @@ RUN retry() { for attempt in 1 2 3 4 5; do "$@" && return 0; sleep 30; done; ret
 		libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-dev \
 		gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav \
 		libevent-dev libasound2-dev libopus-dev libvpx-dev \
-		libmanette-0.2-dev flite1-dev \
+		libmanette-0.2-dev flite1-dev libseccomp-dev bubblewrap \
 		fonts-dejavu-core \
 	&& rm -rf /var/lib/apt/lists/*
 

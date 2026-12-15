@@ -58,7 +58,7 @@ RUN retry() { for attempt in 1 2 3 4 5; do "$@" && return 0; sleep 30; done; ret
 		gstreamer-dev gst-plugins-base-dev gst-plugins-bad-dev \
 		gst-plugins-base gst-plugins-good gst-plugins-bad gst-libav \
 		libevent-dev alsa-lib-dev opus-dev libvpx-dev \
-		libmanette-dev flite-dev \
+		libmanette-dev flite-dev libseccomp-dev bubblewrap \
 		font-dejavu
 
 COPY --from=llvm /opt/llvm /opt/llvm

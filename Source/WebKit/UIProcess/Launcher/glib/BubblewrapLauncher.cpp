@@ -20,6 +20,7 @@
 
 #if ENABLE(BUBBLEWRAP_SANDBOX)
 
+#include "ProcessExecutablePath.h"
 #include "XDGDBusProxy.h"
 #include <fcntl.h>
 #include <glib.h>
@@ -833,6 +834,10 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
         "--ro-bind-try"_s, ASCIILiteral { PKGLIBEXECDIR }, ASCIILiteral { PKGLIBEXECDIR },
     };
 
+    // A relocatable engine keeps its helper processes, the libraries they load and the data those
+    // read (GStreamer's plugins, fonts, ICU, keymaps) beside its library, wherever it was installed.
+    bindIfExists(sandboxArgs, directoryOfWebKitLibrary().utf8());
+
     if (enableDebugPermissions()) {
         auto rrOutputDir = FileSystem::pathByAppendingComponent(FileSystem::stringFromFileSystemRepresentation(g_get_user_data_dir()), "rr"_s).utf8();
 
@@ -852,7 +857,7 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
 
     if (launchOptions.processType == ProcessLauncher::ProcessType::DBusProxy) {
         sandboxArgs.appendList<UTF8CString>({
-            "--ro-bind"_s, ASCIILiteral { DBUS_PROXY_EXECUTABLE }, ASCIILiteral { DBUS_PROXY_EXECUTABLE },
+            "--ro-bind"_s, UTF8CString::unsafeFromUTF8(dbusProxyExecutable()), UTF8CString::unsafeFromUTF8(dbusProxyExecutable()),
             "--bind"_s, sandboxedUserRuntimeDirectory(), sandboxedUserRuntimeDirectory(),
         });
 
@@ -983,7 +988,7 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
     g_subprocess_launcher_take_fd(launcher, bwrapFd, bwrapFd);
 
     Vector<UTF8CString> bwrapArgs = {
-        ASCIILiteral { BWRAP_EXECUTABLE },
+        UTF8CString::unsafeFromUTF8(bubblewrapExecutable()),
         "--args"_s,
         String::number(bwrapFd).utf8(),
         "--"_s,
