@@ -35,6 +35,23 @@
 
 namespace WebKit {
 
+static HANDLE childProcessJobObject()
+{
+    static HANDLE job = [] {
+        HANDLE handle = ::CreateJobObjectW(nullptr, nullptr);
+        if (!handle)
+            return static_cast<HANDLE>(nullptr);
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION info { };
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if (!::SetInformationJobObject(handle, JobObjectExtendedLimitInformation, &info, sizeof(info))) {
+            ::CloseHandle(handle);
+            return static_cast<HANDLE>(nullptr);
+        }
+        return handle;
+    }();
+    return job;
+}
+
 static LPCWSTR processName(ProcessLauncher::ProcessType processType)
 {
 #if PLATFORM(WPE)
@@ -119,7 +136,7 @@ void ProcessLauncher::launchProcess()
     startupInfo.dwFlags = STARTF_USESHOWWINDOW;
     startupInfo.wShowWindow = SW_HIDE;
     PROCESS_INFORMATION processInformation { };
-    BOOL result = ::CreateProcess(0, commandLine.mutableSpan().data(), 0, 0, true, 0, 0, 0, &startupInfo, &processInformation);
+    BOOL result = ::CreateProcess(0, commandLine.mutableSpan().data(), 0, 0, true, CREATE_SUSPENDED, 0, 0, &startupInfo, &processInformation);
 
     // We can now close the client identifier handle.
     ::CloseHandle(clientIdentifier);
@@ -127,6 +144,10 @@ void ProcessLauncher::launchProcess()
     if (!result) {
         // FIXME: What should we do here?
         ASSERT_NOT_REACHED();
+    } else {
+        if (HANDLE job = childProcessJobObject())
+            ::AssignProcessToJobObject(job, processInformation.hProcess);
+        ::ResumeThread(processInformation.hThread);
     }
 
     // Don't leak the thread handle.
