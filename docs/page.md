@@ -26,8 +26,9 @@ page-world script; everything below holds without one.
   Scrollbars overlay the page and take no room in it, as on a Mac with only a trackpad.
 - On macOS and Linux the TLS handshake, the HTTP/2 settings and the request headers, their order included, are
   the ones Safari sends (on Linux under the engine's own user agent). Windows uses MSYS2's stock TLS.
-- Video and audio play and Web Audio runs, but no sound reaches an output device. There is no camera or
-  microphone: `enumerateDevices()` lists one unlabelled device of each kind, as Safari does before permission,
+- On macOS and Linux, video, audio and Web Audio play silently unless the client requests system audio
+  when [opening the block](protocol.md#blocks). There is no camera or microphone:
+  `enumerateDevices()` lists one unlabelled device of each kind, as Safari does before permission,
   and `getUserMedia()` and `getDisplayMedia()` are denied. WebAuthn requests and `navigator.share()` end as a
   sheet the user dismissed, and no gamepad is attached.
 - `file:` documents cannot read other files until the client sends `fileAccess` ([protocol.md](protocol.md)).

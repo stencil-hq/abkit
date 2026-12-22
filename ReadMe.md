@@ -8,7 +8,7 @@ Tern's web views.
 A page in ABKit cannot tell it is driven: it sees a visible, focused window, trusted input, a plausible screen,
 and no automation flag, and no client script has to run in it. On macOS it is Safari to the page and to the
 server: Safari's user agent, fonts and form controls, and Safari's TLS handshake, HTTP/2 settings and request
-header order, with WebGL, WebGPU, media (played silently), Web Audio, WebRTC, WebAuthn and the rest of what Safari
+header order, with WebGL, WebGPU, media (silent by default), Web Audio, WebRTC, WebAuthn and the rest of what Safari
 exposes. What exactly a page sees: [docs/page.md](docs/page.md).
 
 ## Layout

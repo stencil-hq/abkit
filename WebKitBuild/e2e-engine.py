@@ -224,10 +224,14 @@ def test_welcome(executable, helper):
         with Host(executable, system) as host:
             require({"contextMenu", "live", "inspect", "present"}.issubset(host.ops), f"missing ops: {host.ops}")
             require(("systemClipboard" in host.ops) == system, f"wrong clipboard negotiation: {host.ops}")
+            require("systemAudio" in host.ops, f"no per-block audio output: {host.ops}")
+            host.call("open", audio=True, error="invalid")
+            require(not host.call("blocks")["blocks"], "invalid audio request opened a block")
+            host.call("close", block=host.call("open", audio="system")["block"])
             require(host.welcome.get("revision", 0) >= 1, f"no protocol revision: {host.welcome}")
             build = host.welcome.get("build", {})
             require(build.get("commit") and build.get("date"), f"no build identity: {host.welcome}")
-    return "contextMenu live inspect present; systemClipboard only when requested; revision and build reported"
+    return "contextMenu live inspect present, per-block systemAudio, systemClipboard only when requested, revision and build reported"
 
 
 def test_keys(executable, helper):

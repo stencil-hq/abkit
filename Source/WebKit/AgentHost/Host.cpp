@@ -227,6 +227,10 @@ void Host::handleFrame(std::string&& payload)
 #if defined(__APPLE__) || defined(_WIN32)
         ops += ",\"present\"";
 #endif
+#if defined(__APPLE__) || defined(__linux__)
+        // `systemAudio`: a client can opt individual blocks into device playback at open.
+        ops += ",\"systemAudio\"";
+#endif
         // `preconnect`: the op that connects to a server ahead of a page's load.
         ops += ",\"preconnect\"";
         auto clipboard = hello.isObject() ? hello.get("clipboard") : Json();
@@ -374,6 +378,14 @@ void Host::open(const Json& operation, const Reply& reply)
     double scale = 1;
     if (!readScale(operation, scale, reply))
         return;
+    bool systemAudio = false;
+    if (auto audio = operation.get("audio")) {
+        if (!audio.isString() || audio.toString() != "system") {
+            reply->invalid("open: audio must be 'system'");
+            return;
+        }
+        systemAudio = true;
+    }
 
     // A profile names a website data store; null asks for one of the block's own, kept nowhere.
     std::optional<std::string> profile = "agent";
@@ -399,7 +411,7 @@ void Host::open(const Json& operation, const Reply& reply)
     uint64_t identifier = ++m_lastBlock;
     auto block = std::make_shared<Block>(*this, identifier, width, height, scale, std::move(session));
     m_blocks.emplace(identifier, block);
-    block->open(url);
+    block->open(url, systemAudio);
 
     auto answer = Json::object();
     answer.setNumber("block", static_cast<double>(identifier));

@@ -66,7 +66,7 @@ A block is one web view. Ids are positive integers, never reused in a process. E
 
 | Op | Fields | Answer |
 |---|---|---|
-| `open` | `url` (default `about:blank`), `width`, `height` (CSS px, 1..16384, default 1280×800), `scale` (device px per CSS px, 0.25..8, default 1), `profile` (name, default `"agent"`; `null` for a store of its own); `owner` and `show` are accepted and ignored | `{"block","url"}` once the view exists |
+| `open` | `url` (default `about:blank`), `width`, `height` (CSS px, 1..16384, default 1280×800), `scale` (device px per CSS px, 0.25..8, default 1), `profile` (name, default `"agent"`, `null` for a store of its own), `audio` (optional `"system"`, below). `owner` and `show` are accepted and ignored | `{"block","url"}` once the view exists |
 | `close`, `release` | | `{}`; the view is destroyed, and the web process of an unresponsive page ended |
 | `blocks` | | `{"blocks":[{"block","url","title","owner":null,"shown","driven":true}]}`; `shown` is true while the block is presented |
 | `state` | | `{"url","title","loading","progress","back","forward","width","height","shown","focused","responsive","error"}`; `shown` is true while the block is presented, `focused` is what `focus` last said (default true), `responsive` is false while the page is unresponsive |
@@ -83,6 +83,11 @@ A block is one web view. Ids are positive integers, never reused in a process. E
 
 `open` with `about:blank` loads nothing, so the first `goto` is the view's first history entry; `committed` and
 `loaded` are still reported for it.
+
+When `welcome.ops` includes `systemAudio` (macOS and Linux), a client presenting a page to the user can
+pass `"audio":"system"` to `open` to play media and Web Audio through the system output device. This
+applies only to that block, across navigations. Omit `audio` for silent playback. `muted` can silence a
+block with system audio, but unmuting a block opened without it does not enable device output.
 
 ## Page
 

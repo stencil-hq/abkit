@@ -57,7 +57,7 @@ public:
     ~Block();
 
     // Makes the web view and starts loading `url` in it.
-    void open(const std::string& url);
+    void open(const std::string& url, bool systemAudio);
     // Makes the block a page's Web Inspector, whose page is in `view`, a view the engine made. It is shown, sized,
     // focused and fed input as any block is; closing it closes the inspector, and it closes with the inspector
     // (when the inspected block does).

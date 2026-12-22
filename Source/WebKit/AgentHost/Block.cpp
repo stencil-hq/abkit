@@ -100,7 +100,7 @@ void Block::drawWithoutGPU()
 }
 #endif
 
-void Block::open(const std::string& url)
+void Block::open(const std::string& url, bool systemAudio)
 {
     m_settings = GRef<WebKitSettings>::adopt(webkit_settings_new());
     // A remote inspector reaches a page only through the instrumentation developer extras turn on.
@@ -109,6 +109,8 @@ void Block::open(const std::string& url)
     // The page is always focused in an active window, and renders no frame nobody asked for.
     setFeature("FocusEmulation", true);
     setFeature("CompositionSuppressed", true);
+    if (systemAudio)
+        setFeature("AudioOutput", true);
 #if defined(_WIN32)
     if (!m_host.drawsWithGPU())
         drawWithoutGPU();
