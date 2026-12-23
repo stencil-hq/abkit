@@ -46,6 +46,10 @@ int claimProtocolOutput();
 // Keeps a write to a closed pipe from ending the process.
 void ignoreBrokenPipes();
 
+// Declares Per-Monitor DPI v2 awareness on Windows before any presentation
+// window is created or sized. No-op on other platforms.
+void enablePerMonitorDpiAwareness();
+
 // Blocking read of up to size bytes. Returns the number of bytes read, 0 at
 // the end of the stream and -1 on error.
 long readSome(int descriptor, void* buffer, size_t size);

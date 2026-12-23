@@ -89,6 +89,22 @@ void ignoreBrokenPipes()
     // A write to a closed pipe fails with EPIPE here; no signal is raised.
 }
 
+void enablePerMonitorDpiAwareness()
+{
+    // ABHost does not embed an application manifest on Windows. Declare
+    // Per-Monitor DPI Awareness v2 before creating or sizing presentation
+    // windows so coordinates match a DPI-aware embedder in physical pixels.
+    // If a manifest already declared DPI awareness,
+    // SetProcessDpiAwarenessContext fails with ERROR_ACCESS_DENIED and must be
+    // left as-is.
+#ifdef DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+    if (::SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
+        || ::GetLastError() == ERROR_ACCESS_DENIED)
+        return;
+#endif
+    ::SetProcessDPIAware();
+}
+
 long readSome(int descriptor, void* buffer, size_t size)
 {
     unsigned count = size > 0x40000000u ? 0x40000000u : static_cast<unsigned>(size);
@@ -192,6 +208,10 @@ int claimProtocolOutput()
 void ignoreBrokenPipes()
 {
     signal(SIGPIPE, SIG_IGN);
+}
+
+void enablePerMonitorDpiAwareness()
+{
 }
 
 long readSome(int descriptor, void* buffer, size_t size)

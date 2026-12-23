@@ -82,6 +82,8 @@ int main(int argc, char** argv)
             inspectorAddress.insert(0, "127.0.0.1");
     }
 
+    AgentHost::Platform::enablePerMonitorDpiAwareness();
+
     // From here on only the host writes to the stream its parent reads.
     AgentHost::Platform::ignoreBrokenPipes();
     int input = AgentHost::Platform::protocolInput();
