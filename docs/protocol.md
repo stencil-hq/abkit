@@ -34,7 +34,7 @@ Tern's `agent` engine are two).
 ## Envelope
 
 - `{"hello":{}}` is answered
-  `{"welcome":{"ops":["browser","dom","console","network","responsive","contextMenu","live","inspect","present","preconnect"],"revision":2,"build":{"commit":"dfd39ac3e5f","date":"2026-11-20T08:10:00Z"}}}`.
+  `{"welcome":{"ops":["browser","dom","console","network","responsive","contextMenu","live","inspect","present","preconnect","background"],"revision":2,"build":{"commit":"dfd39ac3e5f","date":"2026-11-20T08:10:00Z"}}}`.
   `revision` is the protocol's revision: it goes up with each fix or change a client may need to rely on, so a
   client that needs one refuses an older host (one without `revision` is revision 0); a new capability is listed
   in `ops` instead. `build` names the host's build: `commit` is the source's commit (`-dirty` when it was built
@@ -48,7 +48,7 @@ Tern's `agent` engine are two).
   the context menus their pages leave to the engine ([events.md](events.md)); `live` says `input` takes a user's
   steps as they come; `inspect` says the `inspect` op exists; `present` (macOS, Windows) says blocks can be
   presented to another process
-  ([presentation.md](presentation.md)); `preconnect` says the `preconnect` op exists.
+  ([presentation.md](presentation.md)); `preconnect` and `background` say the ops of those names exist.
 - `{"hello":{"clipboard":"system"}}`, from a client that shows the host's pages to its user, makes the clipboard
   of the host's pages the system's (macOS: the general pasteboard): what they copy goes there, what other apps
   put there they paste, and the `clipboard` op reads and writes it. The welcome then lists `systemClipboard`;
@@ -75,6 +75,7 @@ A block is one web view. Ids are positive integers, never reused in a process. E
 | `viewport` | `width`, `height`, `scale` (as for `open`; unchanged when left out) | `{}` |
 | `events` | `after` (default 0), `wait` (default false) | `{"events":[…],"next","dropped"}`; each event has `seq`, counted from 1; the last 4096 are kept. With `wait`, answered only once there is an event after `after` (or with `not_found` when the block closes); one waiting call per block: a new `events` call answers the waiting one with what it has (possibly nothing). The events: [events.md](events.md) |
 | `focus` | `value` (boolean) | `{}`; whether the view holds the keyboard. True (the default) is what a driven page must see: focused in an active window whatever happens. A presenting client sets false while its block does not have the keyboard |
+| `background` | `value` (boolean) | `{}`; `true` hides an idle page, `false` (the default) restores it. Repeating the same value has no effect. Neither `focus` nor the presentation target changes |
 | `present` | `to`: a target (macOS `{"mach":NAME}`, Windows `{"hwnd":N}`), or `null` to stop | `{}` once the target is reached; `failed` when it cannot be, `invalid` for a window that is none ([presentation.md](presentation.md)) |
 | `inspect` | | `{"block"}`: the page's Web Inspector, opened in a block of its own (the one open already, when it is). That block takes `present`, `viewport`, `focus`, `input`, `events` and `menu` (others answer `unsupported`); `close` closes the inspector, and the block closes with the inspected one |
 | `menu` | `item` (an `id`) | `{}`; the item chosen of the last menu a `contextMenu` event with `items` asked for ([events.md](events.md)) |
@@ -83,6 +84,14 @@ A block is one web view. Ids are positive integers, never reused in a process. E
 
 `open` with `about:blank` loads nothing, so the first `goto` is the view's first history entry; `committed` and
 `loaded` are still reported for it.
+
+A block is visible to its page even when not presented, unless the client sends `background` with `true`.
+The page then sees `document.visibilityState` change to `hidden`, and the engine can slow or suspend animation
+frames. There is no fixed background rate. Use this only for an idle, unpresented block, after outstanding
+work finishes. Send `false` before driving, capturing or presenting it again: those operations do not restore
+it, and work waiting for a frame may stall while hidden. The host dispatches the visibility change before
+answering or forwarding later calls on that block. It does not wait for page scripts to finish handling
+`visibilitychange`. Hidden pages are subject to WebKit's background memory limits.
 
 ## Page
 

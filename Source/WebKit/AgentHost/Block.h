@@ -129,6 +129,7 @@ private:
     void events(const Json&, const Reply&);
     void answerEvents(const Reply&, uint64_t after);
     void setFocus(const Json&, const Reply&);
+    void setBackground(const Json&, const Reply&);
     void unsupported(const Json&, const Reply&);
     void record(Json&& event);
     static Json eventOfType(const char* type);
@@ -302,6 +303,15 @@ private:
     bool m_closed { false };
     // Whether the view holds the keyboard (`focus`).
     bool m_focused { true };
+    // WebKit coalesces activity changes. Keep later calls on this block behind the change.
+    using Handler = void (Block::*)(const Json&, const Reply&);
+    struct PendingCall {
+        Handler handler;
+        Json operation;
+        Reply reply;
+    };
+    Reply m_activityChange;
+    std::deque<PendingCall> m_afterActivityChange;
 
     GRef<WebKitNetworkSession> m_session;
     GRef<WebKitSettings> m_settings;

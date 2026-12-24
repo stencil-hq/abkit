@@ -228,7 +228,8 @@ void Host::handleFrame(std::string&& payload)
         ops += ",\"present\"";
 #endif
         // `preconnect`: the op that connects to a server ahead of a page's load.
-        ops += ",\"preconnect\"";
+        // `background`: a client can hide an idle page from the display.
+        ops += ",\"preconnect\",\"background\"";
         auto clipboard = hello.isObject() ? hello.get("clipboard") : Json();
         if (clipboard.isString() && clipboard.toString() == "system" && useSystemClipboard(m_display.get()))
             ops += ",\"systemClipboard\"";

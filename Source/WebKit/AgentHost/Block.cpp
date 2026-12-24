@@ -307,6 +307,8 @@ void Block::close()
     bool hung = m_view && (unresponsive() || (m_pingSent && g_get_monotonic_time() - *m_pingSent >= pingInterval * G_TIME_SPAN_MILLISECOND));
     stopWatchingResponsiveness();
     m_pageCalls.clear();
+    m_activityChange.reset();
+    m_afterActivityChange.clear();
 
     // Nothing held for the page outlives it.
     if (auto* dialog = std::exchange(m_heldDialog, nullptr)) {
@@ -378,7 +380,6 @@ std::string Block::title() const
 
 bool Block::handle(const std::string& name, const Json& operation, const Reply& reply)
 {
-    using Handler = void (Block::*)(const Json&, const Reply&);
     static const std::map<std::string, Handler> handlers = {
         { "state", &Block::state },
         { "goto", &Block::navigate },
@@ -409,6 +410,7 @@ bool Block::handle(const std::string& name, const Json& operation, const Reply& 
         { "identity", &Block::setIdentity },
         { "present", &Block::present },
         { "focus", &Block::setFocus },
+        { "background", &Block::setBackground },
         { "inspect", &Block::inspect },
         { "menu", &Block::chooseMenuItem },
         { "pdf", &Block::unsupported },
@@ -425,6 +427,10 @@ bool Block::handle(const std::string& name, const Json& operation, const Reply& 
     }
     if (m_isInspector && std::ranges::find(inspectorOperations, name) == std::end(inspectorOperations)) {
         reply->unsupported(name + ": a Web Inspector's block is shown, sized, focused and given input only");
+        return true;
+    }
+    if (m_activityChange) {
+        m_afterActivityChange.push_back({ found->second, operation, reply });
         return true;
     }
     (this->*found->second)(operation, reply);
@@ -884,6 +890,40 @@ void Block::setFocus(const Json& operation, const Reply& reply)
     else
         wpe_view_focus_out(m_wpeView);
     reply->ok();
+}
+
+void Block::setBackground(const Json& operation, const Reply& reply)
+{
+    auto value = operation.booleanMember("value");
+    if (!value) {
+        reply->invalid("background: `value` is true or false");
+        return;
+    }
+    if (static_cast<bool>(wpe_view_get_mapped(m_wpeView)) == !*value) {
+        reply->ok();
+        return;
+    }
+    m_activityChange = reply;
+    if (*value)
+        wpe_view_unmap(m_wpeView);
+    else
+        wpe_view_map(m_wpeView);
+
+    // WebPageProxy sends its activity state on a timer at RunLoopTimer + 1. Let it dispatch before
+    // acknowledging the change or sending a pipelined evaluation or capture to this web process.
+    runOnMainLoop([weak = weak_from_this()] {
+        auto block = weak.lock();
+        if (!block || block->m_closed)
+            return;
+        auto change = block->m_activityChange;
+        change->ok();
+        block->m_activityChange.reset();
+        while (!block->m_closed && !block->m_activityChange && !block->m_afterActivityChange.empty()) {
+            auto call = std::move(block->m_afterActivityChange.front());
+            block->m_afterActivityChange.pop_front();
+            (block.get()->*call.handler)(call.operation, call.reply);
+        }
+    }, G_PRIORITY_HIGH_IDLE);
 }
 
 bool Block::decidePolicy(WebKitPolicyDecision* decision, WebKitPolicyDecisionType type)

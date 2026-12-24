@@ -23,7 +23,7 @@ A client that wants windows without speaking the Mach channel itself starts the 
 
 ## Pacing
 
-The host's pages run their animation frames at the refreshes of one screen. While a client sent a `tick` (its
+The host's visible pages run their animation frames at the refreshes of one screen. While a client sent a `tick` (its
 display refreshed) within the last second, a refresh is a `tick`; otherwise a 60 Hz timer is. A client sends
 `tick`s from its display link while it shows a presented block, and stops when it shows none. A presented frame
 counts as shown at the refresh after it was sent (its page's next frame waits for that), so a presented page
