@@ -3,9 +3,10 @@
 The host exists so that a page cannot tell it is driven. A client keeps that property by installing no
 page-world script; everything below holds without one.
 
-- The view is visible, focused and active, and its input is trusted. `navigator.webdriver` is false.
-- Nothing is composited or painted to a buffer except during `capture` and while the block is presented, while
-  animation frames keep their display cadence ([presentation.md](presentation.md), "Pacing").
+- The view is visible, focused and active by default, and its input is trusted. `navigator.webdriver` is false.
+- Nothing is composited or painted to a buffer except during `capture` and while the block is presented. Animation
+  frames keep their display cadence ([presentation.md](presentation.md), "Pacing") unless the client explicitly
+  hides the page with [`background`](protocol.md#blocks). The page can observe that change in visibility.
 - A `capture` renders at its own `scale`: while it takes its frame, `devicePixelRatio` (and `resolution` media
   queries) are the capture's, and during a `full` one the viewport is the document's size.
 - `webkit.messageHandlers.stencil` and `stencilFrame` exist in the isolated world always, and in the page's

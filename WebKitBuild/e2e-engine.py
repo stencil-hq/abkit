@@ -4,7 +4,7 @@
 Usage: e2e-engine.py ENGINE_DIR [TEST...]
 
 Tests: welcome keys clipboard-private clipboard-system context-menu live
-       capture-scale inspect inspector-menu
+       background capture-scale inspect inspector-menu
 
 No network, GUI windows, or input to the user's desktop. The system clipboard test
 is skipped unless ABKIT_E2E_CLIPBOARD=1; it restores the previous plain text, not
@@ -222,12 +222,12 @@ def right_click(host, block, x, y, live=False):
 def test_welcome(executable, helper):
     for system in (False, True):
         with Host(executable, system) as host:
-            require({"contextMenu", "live", "inspect", "present"}.issubset(host.ops), f"missing ops: {host.ops}")
+            require({"contextMenu", "live", "inspect", "present", "background"}.issubset(host.ops), f"missing ops: {host.ops}")
             require(("systemClipboard" in host.ops) == system, f"wrong clipboard negotiation: {host.ops}")
             require(host.welcome.get("revision", 0) >= 1, f"no protocol revision: {host.welcome}")
             build = host.welcome.get("build", {})
             require(build.get("commit") and build.get("date"), f"no build identity: {host.welcome}")
-    return "contextMenu live inspect present; systemClipboard only when requested; revision and build reported"
+    return "contextMenu live inspect present background; systemClipboard only when requested; revision and build reported"
 
 
 def test_keys(executable, helper):
@@ -427,6 +427,75 @@ def png_rows(data):
     return smoke.png_rows(data)
 
 
+def test_background(executable, helper):
+    page = SQUARE + """<script>
+    window.ticks = 0;
+    window.changes = [];
+    document.addEventListener("visibilitychange", () => {
+        changes.push(document.visibilityState);
+        if (!document.hidden)
+            document.querySelector("div").style.background = "red";
+    });
+    requestAnimationFrame(function tick() { ++ticks; requestAnimationFrame(tick); });
+    </script>"""
+    with Host(executable) as host:
+        require("background" in host.ops, f"missing background: {host.ops}")
+        block = host.page(page)
+        other = host.page(page)
+
+        def ticks(target):
+            return host.evaluate(target, "() => ticks")
+
+        def background(value):
+            require(host.call("background", block=block, value=value) == {}, "background did not answer {}")
+
+        for fields in ({}, {"value": None}, {"value": 1}, {"value": "false"}):
+            host.call("background", block=block, error="invalid", **fields)
+        host.call("background", value=True, error="invalid")
+        eventually(lambda: ticks(block) >= 2, "foreground animation")
+        require(host.evaluate(block, "() => !document.hidden && !changes.length"), "page did not start visible")
+        background(True)
+        eventually(lambda: host.evaluate(block, "() => document.hidden"), "hidden page")
+        background(True)
+        # Use another visible block's frames as the clock, not a particular refresh rate or a fixed sleep.
+        start = ticks(block)
+        peer_frames = host.evaluate(other, """() => new Promise(resolve => {
+            const start = ticks;
+            requestAnimationFrame(function check() {
+                if (ticks - start >= 8) resolve(ticks - start);
+                else requestAnimationFrame(check);
+            });
+        })""")
+        hidden = ticks(block)
+        require(hidden - start < peer_frames, f"hidden page kept animating: {hidden - start} vs {peer_frames}")
+        require(host.evaluate(other, "() => !document.hidden && !changes.length"), "other block changed visibility")
+        state = host.call("state", block=block)
+        require(state["focused"] and not state["shown"], f"background changed focus or presentation: {state}")
+
+        wake = host.request("background", block=block, value=False)
+        require(host.evaluate(block, "() => !document.hidden"), "pipelined eval ran before wake")
+        require(host.answer(wake)["browser"] == {"ok": {}}, "wake failed")
+        background(False)
+        # Only the visible transition turns the black square red. A stale frame cannot pass.
+        shot = host.call("capture", block=block, format="png", rect={"x": 100, "y": 100, "width": 20, "height": 20})
+        pixel = png_rows(base64.b64decode(shot["data"]))[10][10]
+        require(pixel[0] >= 240 and max(pixel[1:]) <= 15, f"wrong pixel after resume: {pixel}")
+        eventually(lambda: ticks(block) > hidden, "resumed animation")
+        changes = host.evaluate(block, "() => changes")
+        require(changes == ["hidden", "visible"], f"wrong visibility transitions: {changes}")
+        # Multiple transitions and reads sent without waiting must keep their order.
+        requests = []
+        for value in (True, False, True, False):
+            requests.append((host.request("background", block=block, value=value), {}))
+            requests.append((host.request("eval", block=block, function="() => document.hidden"), {"value": value}))
+        for request, expected in requests:
+            require(host.answer(request)["browser"].get("ok") == expected, "activity changes reordered")
+        background(True)
+        host.call("close", block=block)
+        host.call("background", block=block, value=False, error="not_found")
+    return "only the idle page hides; animation and fresh captures resume; repeated and invalid calls handled"
+
+
 def test_capture_scale(executable, helper):
     with Host(executable) as host:
         # A page shown small (in a picture in picture) renders a quarter px per CSS px.
@@ -449,7 +518,7 @@ def test_inspect(executable, helper):
         # Every page-only operation must be rejected before validating its fields.
         unsupported = ("state goto nav dialogs dialog scripts eval edit capture cookies setCookie "
                        "deleteCookie agent appearance allow insecure fileAccess muted credentials downloads "
-                       "files dom identity inspect pdf media").split()
+                       "files dom identity background inspect pdf media").split()
         for op in unsupported:
             host.call(op, block=inspector, error="unsupported")
         host.call("close", block=inspector)
@@ -503,6 +572,7 @@ TESTS = {
     "clipboard-system": test_clipboard_system,
     "context-menu": test_context_menu,
     "live": test_live,
+    "background": test_background,
     "capture-scale": test_capture_scale,
     "inspect": test_inspect,
     "inspector-menu": test_inspector_menu,
