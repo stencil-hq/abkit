@@ -66,12 +66,20 @@ static void loadGIOModules()
     auto directory = directoryOfWebKitLibrary();
     if (directory.isNull())
         return;
+    std::array<StringView, 3> components { "lib"_s, "gio"_s, "modules"_s };
+    auto modules = FileSystem::pathByAppendingComponents(directory, components);
+    auto names = FileSystem::listDirectory(modules);
+    if (names.isEmpty())
+        return;
+
+    // GLib treats an ancestor named lib or bin as part of its install prefix. The network
+    // process inherits this path, not the modules preloaded in the UI process.
+    g_setenv("GIO_MODULE_DIR", modules.utf8().legacyCStringPointer(), FALSE);
+
     auto cookie = ::AddDllDirectory(directory.wideCharacters().span().data());
     if (!cookie)
         return;
-    std::array<StringView, 3> components { "lib"_s, "gio"_s, "modules"_s };
-    auto modules = FileSystem::pathByAppendingComponents(directory, components);
-    for (auto& name : FileSystem::listDirectory(modules)) {
+    for (auto& name : names) {
         if (!name.endsWithIgnoringASCIICase(".dll"_s))
             continue;
         auto path = FileSystem::pathByAppendingComponent(modules, name);

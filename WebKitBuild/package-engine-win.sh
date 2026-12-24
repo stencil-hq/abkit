@@ -7,10 +7,9 @@
 # from the MSYS2 sysroot, plus GIO's TLS module and fontconfig's
 # configuration. No Visual C++ runtime: the build links it into every module
 # (win/toolchain.cmake), and the UCRT is Windows' own.
-# Windows finds a DLL beside the executable that loads it, and GIO and
-# fontconfig look for their modules and configuration relative to their own
-# DLLs (lib\gio\modules and etc\fonts beside them), so the directory works
-# wherever it is copied with nothing set in the environment.
+# Windows finds a DLL beside the executable that loads it. WebKit points GIO
+# at lib\gio\modules in the package, and fontconfig finds etc\fonts beside
+# its DLL.
 # FEATURES lists, one per line, what the build has that an earlier Windows
 # engine lacked, for clients to route pages by: `media` when it plays video and
 # audio (Media Foundation; Tern sends such pages to WebView2 otherwise).
@@ -41,8 +40,7 @@ find "$build/bin" "$build/lib" -maxdepth 1 -name '*WPEInjectedBundle*.dll' -exec
 if [ -f "$build/share/inspector.gresource" ]; then
 	cp "$build/share/inspector.gresource" "$out/"
 fi
-# TLS for libsoup (OpenSSL's, over the Windows certificate store): GIO looks
-# for modules under lib\gio\modules of the folder its own DLL is in.
+# TLS for libsoup (OpenSSL, over the Windows certificate store).
 cp "$deps/lib/gio/modules/libgioopenssl.dll" "$out/lib/gio/modules/"
 # Where fontconfig looks from its own DLL: the system's fonts, per fonts.conf;
 # conf.d's links are copied as the files they name.

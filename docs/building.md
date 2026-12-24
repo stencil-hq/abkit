@@ -128,8 +128,8 @@ and `xwin`). Its steps:
 3. `ninja -C WebKitBuild/wpe-win-ARCH`.
 4. `WebKitBuild/package-engine-win.sh x64|arm64 BUILD_DIR OUT_DIR`: the DLL, helpers, `ABHost.exe`,
    `extensions/ABHostExtension.dll`, the inspector's frontend, every DLL they import from the build or the MSYS2
-   sysroot, GIO's OpenSSL TLS module (over the Windows certificate store) and fontconfig's configuration, which
-   GIO and fontconfig find relative to their own DLLs.
+   sysroot, GIO's OpenSSL TLS module (over the Windows certificate store) and fontconfig's configuration.
+   WebKit points GIO at the package's `lib/gio/modules` unless the embedder set `GIO_MODULE_DIR`.
 
 The CRT is linked statically ("hybrid CRT": vcruntime and the C++ library in every module, the UCRT from
 Windows), so the engine needs no Visual C++ redistributable and every module shares one heap. With `CCACHE_DIR`
