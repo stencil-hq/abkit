@@ -100,7 +100,7 @@ void Block::drawWithoutGPU()
 }
 #endif
 
-void Block::open(const std::string& url)
+void Block::open(const std::string& url, bool audioOutput)
 {
     m_settings = GRef<WebKitSettings>::adopt(webkit_settings_new());
     // A remote inspector reaches a page only through the instrumentation developer extras turn on.
@@ -109,6 +109,8 @@ void Block::open(const std::string& url)
     // The page is always focused in an active window, and renders no frame nobody asked for.
     setFeature("FocusEmulation", true);
     setFeature("CompositionSuppressed", true);
+    if (audioOutput)
+        setFeature("AudioOutput", true);
 #if defined(_WIN32)
     if (!m_host.drawsWithGPU())
         drawWithoutGPU();
@@ -198,8 +200,8 @@ void Block::attachView()
         return TRUE;
     };
     g_signal_connect(m_wpeView, "context-menu", G_CALLBACK(contextMenu), this);
-    setFrameHandler(m_wpeView, [this](WPEBuffer* buffer) {
-        return frameRendered(buffer);
+    setFrameHandler(m_wpeView, [this](WPEBuffer* buffer, const WPERectangle* damageRects, guint damageRectsCount) {
+        return frameRendered(buffer, damageRects, damageRectsCount);
     });
     setCursorHandler(m_wpeView, [this](const char* name) {
         cursorChanged(name);
@@ -877,13 +879,44 @@ void Block::setFocus(const Json& operation, const Reply& reply)
         reply->invalid("focus: `value` is true or false");
         return;
     }
-    m_focused = value.toBoolean();
+    applyShmFocus(value.toBoolean());
+    reply->ok();
+}
+
+void Block::applyShmViewport(uint32_t width, uint32_t height, double scale)
+{
+    if (m_closed || !m_wpeView)
+        return;
+    scale = std::clamp(scale, minScale, maxScale);
+    if (m_width == width && m_height == height && m_scale == scale)
+        return;
+    m_width = width;
+    m_height = height;
+    m_scale = scale;
+    if (!m_capture) {
+        setViewScale(m_wpeView, m_scale);
+        resizeView(m_wpeView, static_cast<int>(m_width), static_cast<int>(m_height));
+    }
+    applyIdentity();
+}
+
+void Block::applyShmFocus(bool focused)
+{
+    if (m_closed || !m_wpeView)
+        return;
+    m_focused = focused;
     setFeature("FocusEmulation", m_focused);
     if (m_focused)
         wpe_view_focus_in(m_wpeView);
     else
         wpe_view_focus_out(m_wpeView);
-    reply->ok();
+}
+
+void Block::applyShmMuted(bool muted)
+{
+    if (m_closed || !m_view)
+        return;
+    webkit_web_view_set_is_muted(m_view.get(), muted);
 }
 
 bool Block::decidePolicy(WebKitPolicyDecision* decision, WebKitPolicyDecisionType type)

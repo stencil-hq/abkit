@@ -328,14 +328,14 @@ void Block::cancelCaptureTimer(CaptureRequest& request)
         g_source_remove(timer);
 }
 
-bool Block::frameRendered(WPEBuffer* buffer)
+bool Block::frameRendered(WPEBuffer* buffer, const WPERectangle* damageRects, guint damageRectsCount)
 {
-    AGENT_HOST_DEBUG("block %" G_GUINT64_FORMAT ": frame %dx%d%s", m_identifier, wpe_buffer_get_width(buffer), wpe_buffer_get_height(buffer), m_frameWaiter || m_presentation ? "" : " (dropped)");
+    AGENT_HOST_DEBUG("block %" G_GUINT64_FORMAT ": frame %dx%d (damage=%u)%s", m_identifier, wpe_buffer_get_width(buffer), wpe_buffer_get_height(buffer), damageRectsCount, m_frameWaiter || m_presentation ? "" : " (dropped)");
     // A frame nobody waits for (one more rendered before the suppression took hold again) is dropped.
     if (auto waiter = m_frameWaiter)
         waiter(buffer);
     // A capture's waiter may have finished it and stopped the presentation of a closing block: ask again.
-    return !m_closed && m_presentation && presentFrame(buffer);
+    return !m_closed && m_presentation && presentFrame(buffer, damageRects, damageRectsCount);
 }
 
 void Block::finishCapture(const std::shared_ptr<CaptureRequest>& request, std::optional<Still>&& still, const char* error)

@@ -57,10 +57,11 @@ void setNewViewSize(WPEDisplay*, int width, int height);
 using ViewCreatedHandler = std::function<void(WPEView*)>;
 void setViewCreatedHandler(WPEDisplay*, ViewCreatedHandler&&);
 
-// What is called with each frame a view of the display renders, while the buffer is still the view's. It
-// returns whether it keeps the buffer: then it calls wpe_view_buffer_rendered() and
+// What is called with each frame a view of the display renders, while the buffer is still the view's.
+// `damageRects` lists the changed regions in device pixels (empty when the entire buffer counts as dirty).
+// It returns whether it keeps the buffer: then it calls wpe_view_buffer_rendered() and
 // wpe_view_buffer_released() for it itself; else the frame counts as shown and released at once.
-using FrameHandler = std::function<bool(WPEBuffer*)>;
+using FrameHandler = std::function<bool(WPEBuffer*, const WPERectangle* damageRects, guint damageRectsCount)>;
 void setFrameHandler(WPEView*, FrameHandler&&);
 
 // What is called with the name of the cursor (a CSS keyword) the page shows over a view.
