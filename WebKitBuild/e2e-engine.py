@@ -4,7 +4,7 @@
 Usage: e2e-engine.py ENGINE_DIR [TEST...]
 
 Tests: welcome keys clipboard-private clipboard-system context-menu live
-       capture-scale inspect inspector-menu
+       dom capture-scale inspect inspector-menu
 
 No network, GUI windows, or input to the user's desktop. The system clipboard test
 is skipped unless ABKIT_E2E_CLIPBOARD=1; it restores the previous plain text, not
@@ -427,6 +427,92 @@ def png_rows(data):
     return smoke.png_rows(data)
 
 
+def test_dom(executable, helper):
+    with Host(executable) as host:
+        block = host.page("""<!doctype html><style>
+            button { position: absolute; left: 14px; top: 598px; width: 120px; height: 32px; }
+            </style><h2>Public</h2><h2 aria-hidden=true>Private</h2>
+            <button aria-hidden=true>Save</button><button style="top:600px">More</button>
+            <select aria-label=Pet><option>Cat</option><option>Dog</option></select>""")
+
+        def by_role(**fields):
+            return host.call("dom", block=block, read="query", by="role", exact=True, **fields)["nodes"]
+
+        require([n["name"] for n in by_role(value="heading")] == ["Public", "Private"],
+                "explicit role lost an ignored heading")
+        require([n["name"] for n in by_role(name="Public")] == ["Public"] and not by_role(name="Private"),
+                "name-only queries must match exposed roles only")
+
+        snapshot = host.call("dom", block=block, read="snapshot", includeAll=True, viewportOnly=True)
+        nodes = snapshot["nodes"]
+        require([n["name"] for n in nodes if n["role"] == "heading"] == ["Public"],
+                "includeAll must not expose an ignored heading")
+        buttons = [n for n in nodes if n["role"] == "button"]
+        require([(n["name"], n["rect"]) for n in buttons] == [("Save", [14, 598, 120, 32])],
+                f"expected the partially visible button with its unclipped bounds: {buttons}")
+        select = next(n for n in nodes if n["role"] == "combobox")
+        require([(n["name"], n["rect"]) for n in select["children"]] ==
+                [("Cat", select["rect"]), ("Dog", select["rect"])], "pop-up options must use their select's bounds")
+
+        block = host.page("""<!doctype html>
+            <span id=archive aria-hidden=true>Archive</span><span id=restore style="display:none">Restore</span>
+            <table role=presentation><tr><td><button aria-labelledby=archive aria-describedby=restore>First</button></td></tr></table>
+            <ul role=none><li><button aria-labelledby=restore aria-describedby=archive>Second</button></li></ul>
+            <div style="display:contents">
+                <label><input type=checkbox checked>Alerts</label>
+                <label><input type=checkbox>News</label>
+                <div role=checkbox aria-checked=mixed>Updates</div>
+            </div>""")
+
+        def descendants(nodes):
+            for node in nodes:
+                yield node
+                yield from descendants(node.get("children", ()))
+
+        def check_controls(nodes):
+            buttons = [(n.get("name"), n.get("description")) for n in nodes if n["role"] == "button"]
+            require(buttons == [("Archive", "Restore"), ("Restore", "Archive")],
+                    f"expected names and descriptions from hidden references: {buttons}")
+            checks = [(n.get("name"), n["states"]) for n in nodes if n["role"] == "checkbox"]
+            require(checks == [("Alerts", ["checked"]), ("News", []), ("Updates", ["mixed"])],
+                    f"expected labelled controls and checked states under display:contents: {checks}")
+
+        for include_all in (False, True):
+            snapshot = host.call("dom", block=block, read="snapshot", includeAll=include_all)
+            nodes = list(descendants(snapshot["nodes"]))
+            require(not any(n.get("tag") in ("table", "ul") for n in nodes),
+                    f"presentational containers leaked into snapshot (includeAll={include_all})")
+            check_controls(nodes)
+
+        # Both author spellings compute to 'none', still matched by an explicit role.
+        require([n["tag"] for n in by_role(value="none")] == ["table", "ul"], "lost presentational roles")
+        checks = by_role(value="checkbox", include=["checked"])
+        check_controls(by_role(value="button") + checks)
+        require([n["checked"] for n in checks] == [True, False, "mixed"], f"wrong checked values: {checks}")
+        require([n["name"] for n in by_role(value="button", name="Restore")] == ["Restore"],
+                "explicit role did not match the display:none label")
+
+        block = host.page("""<!doctype html><style>
+            #deferred { position: absolute; left: 16px; top: 9000px; width: 160px;
+                        content-visibility: auto; contain-intrinsic-size: 160px 44px; }
+            </style><div id=deferred tabindex=0><span style="display:block;height:28px">Reveal</span></div>""")
+        require(not host.call("dom", block=block, read="snapshot", viewportOnly=True)["nodes"],
+                "an offscreen control must not appear in a viewport snapshot")
+        deferred = host.call("dom", block=block, read="snapshot")["nodes"]
+        require(len(deferred) == 1 and deferred[0]["rect"][:3] == [16, 9000, 160],
+                f"expected the offscreen control with its document bounds: {deferred}")
+        host.evaluate(block, """() => {
+            const style = document.getElementById('deferred').style;
+            style.top = '40px';
+            style.contentVisibility = 'visible';
+        }""")
+        visible = host.call("dom", block=block, read="snapshot", viewportOnly=True)["nodes"]
+        require(len(visible) == 1 and visible[0]["ref"] == deferred[0]["ref"] and
+                visible[0].get("name") == "Reveal" and visible[0]["rect"] == [16, 40, 160, 28],
+                f"expected the same control with its revealed content bounds: {visible}")
+    return "role and name matching, ignored nodes, hidden labels, checked states, viewport and control bounds"
+
+
 def test_capture_scale(executable, helper):
     with Host(executable) as host:
         # A page shown small (in a picture in picture) renders a quarter px per CSS px.
@@ -503,6 +589,7 @@ TESTS = {
     "clipboard-system": test_clipboard_system,
     "context-menu": test_context_menu,
     "live": test_live,
+    "dom": test_dom,
     "capture-scale": test_capture_scale,
     "inspect": test_inspect,
     "inspector-menu": test_inspector_menu,

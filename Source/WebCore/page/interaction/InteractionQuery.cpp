@@ -88,13 +88,18 @@ using namespace HTMLNames;
 
 static constexpr unsigned maximumFallbackNameLength = 120;
 
+// Only the outer read that enabled accessibility owns the temporary tree.
+static bool usingTemporaryAXTree;
+
 ReadScope::ReadScope(Page& page)
     : m_page(page)
     , m_previousMode(AXObjectCache::accessibilityMode())
 {
     // Set directly: AXObjectCache::enableAccessibility() announces the change to every other process.
-    if (isAccessibilityModeOff(m_previousMode))
+    if (isAccessibilityModeOff(m_previousMode)) {
+        usingTemporaryAXTree = true;
         AXObjectCache::gAccessibilityMode.store(AccessibilityMode::MainThread, std::memory_order_relaxed);
+    }
 
     RefPtr mainFrame = m_page->localMainFrame();
     if (RefPtr view = mainFrame ? mainFrame->view() : nullptr)
@@ -111,6 +116,7 @@ ReadScope::~ReadScope()
     RefPtr mainFrame = m_page->localMainFrame();
     if (RefPtr document = mainFrame ? mainFrame->document() : nullptr)
         document->clearAXObjectCache();
+    usingTemporaryAXTree = false;
     AXObjectCache::gAccessibilityMode.store(m_previousMode, std::memory_order_relaxed);
 }
 
@@ -289,7 +295,9 @@ struct Semantics {
     bool exposed { false };
 };
 
-static Semantics semanticsFor(Element& element)
+enum class CheckExposure : bool { No, Yes };
+
+static Semantics semanticsFor(Element& element, CheckExposure checkExposure = CheckExposure::No)
 {
     Semantics semantics;
     semantics.object = accessibilityObject(element);
@@ -303,7 +311,9 @@ static Semantics semanticsFor(Element& element)
 
     semantics.clickable = looksClickable(element);
     semantics.interactive = semantics.clickable || isInteractiveElement(element) || isInteractiveRole(semantics.role);
-    semantics.exposed = !semantics.role.isEmpty() && semantics.object && !semantics.object->isIgnored();
+    // isIgnored() also updates AX bookkeeping. Keep doing that for a persistent client's tree.
+    if (!usingTemporaryAXTree || checkExposure == CheckExposure::Yes)
+        semantics.exposed = !semantics.role.isEmpty() && semantics.object && !semantics.object->isIgnored();
     return semantics;
 }
 
@@ -622,7 +632,7 @@ static void appendNode(Node& node, JSON::Array& siblings, SnapshotWalk& walk, co
     if (!rendered && !element->hasDisplayContents())
         return;
 
-    auto semantics = semanticsFor(*element);
+    auto semantics = semanticsFor(*element, walk.options.includeAll ? CheckExposure::Yes : CheckExposure::No);
     bool isFrame = hasContentDocument(*element);
     bool emit = rendered && (isFrame || semantics.interactive || (walk.options.includeAll && semantics.exposed));
     if (emit && !isOption)
@@ -1164,7 +1174,7 @@ std::expected<Vector<Ref<Element>>, String> query(Page& page, const Query& query
             return makeUnexpected(String { "a role query needs a role or a name"_s });
         auto name = collapseWhitespace(query.name);
         collect([&](Element& element) {
-            auto semantics = semanticsFor(element);
+            auto semantics = semanticsFor(element, pattern.isEmpty() ? CheckExposure::Yes : CheckExposure::No);
             if (pattern.isEmpty() ? !semantics.exposed : !equalIgnoringASCIICase(semantics.role, pattern))
                 return false;
             return query.name.isNull() || matchesText(nameFor(element, semantics), name, query.exact);
