@@ -30,10 +30,31 @@
 #include <wtf/text/StringToIntegerConversion.h>
 #include <wtf/text/UTF8CStringView.h>
 #include <wtf/win/WTFCRTDebug.h>
+#include <windows.h>
 
 namespace WebKit {
 
-AuxiliaryProcessMainCommon::AuxiliaryProcessMainCommon() = default;
+static void enablePerMonitorDpiAwareness()
+{
+    // Auxiliary processes (ABWebProcess, ABNetworkProcess, ABGPUProcess) do not
+    // embed a manifest in the WPE port. Set Per-Monitor DPI Awareness v2 before
+    // any window or Win32/ANGLE query so GetClientRect() and DXGI swap chains
+    // see physical pixels matching a DPI-aware embedder's presentation window.
+    // If a manifest already declared DPI awareness (e.g. the Win port),
+    // SetProcessDpiAwarenessContext fails with ERROR_ACCESS_DENIED and must be
+    // left as-is.
+#ifdef DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+    if (::SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
+        || ::GetLastError() == ERROR_ACCESS_DENIED)
+        return;
+#endif
+    ::SetProcessDPIAware();
+}
+
+AuxiliaryProcessMainCommon::AuxiliaryProcessMainCommon()
+{
+    enablePerMonitorDpiAwareness();
+}
 
 void AuxiliaryProcess::platformInitialize(const AuxiliaryProcessInitializationParameters&)
 {
