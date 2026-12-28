@@ -25,9 +25,9 @@
 # (darwin/notarize-engine.sh), the executables with darwin/entitlements.plist;
 # without it, ad hoc.
 # Usage: package-engine.sh BUILD_DIR OUT_DIR
-# Environment, as darwin/build-engine.sh sets it: WEBKIT_DARWIN_DEPS
-# (darwin/build-deps.sh's prefix) and WEBKIT_DARWIN_PKG_CONFIG_LIBDIR (where the
-# poured bottles' .pc files are).
+# Environment, as darwin/build-engine.sh sets it: WEBKIT_DARWIN_PREFIX (the
+# sysroot), WEBKIT_DARWIN_DEPS (darwin/build-deps.sh's prefix) and
+# WEBKIT_DARWIN_PKG_CONFIG_LIBDIR (where the poured bottles' .pc files are).
 set -e
 build=$1
 out=$2
@@ -113,7 +113,23 @@ mkdir -p "$lib/gio/modules"
 font_config=$(pkg_config --variable=confdir fontconfig 2>/dev/null || true)
 if [ -n "$font_config" ] && [ -f "$font_config/fonts.conf" ]; then
 	mkdir -p "$lib/fonts"
-	cp "$font_config/fonts.conf" "$lib/fonts/"
+	# The build machine's cache isn't shipped with the engine. Leave it
+	# out of the search path, keeping fontconfig's user caches.
+	# bottles.py resolves the sysroot before relocating the bottle.
+	sysroot=${WEBKIT_DARWIN_PREFIX:-}
+	if [ -d "$sysroot" ]; then
+		sysroot=$(cd "$sysroot" && pwd -P)
+	fi
+	SYSROOT="$sysroot" awk '
+		BEGIN { prefix = ENVIRON["SYSROOT"] }
+		{
+			line = $0
+			gsub(/^[[:space:]]+|[[:space:]]+$/, "", line)
+			if (prefix && line == "<cachedir>" prefix "/var/cache/fontconfig</cachedir>")
+				next
+			print
+		}
+	' "$font_config/fonts.conf" > "$lib/fonts/fonts.conf"
 	if [ -d "$font_config/conf.d" ]; then
 		cp -R "$font_config/conf.d" "$lib/fonts/"
 	fi
