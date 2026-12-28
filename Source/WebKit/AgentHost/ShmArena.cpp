@@ -401,7 +401,7 @@ void ShmChannel::closePlatform()
 uint64_t ShmChannel::computeOverAllocCapacity(uint64_t neededBytes) const
 {
     uint64_t minBytes = shmDefaultFbMinBytes;
-    uint64_t over = std::max(neededBytes + neededBytes / 2, neededBytes + (1ULL << 20));
+    uint64_t over = std::max<uint64_t>(neededBytes + neededBytes / 2, neededBytes + (1ULL << 20));
     uint64_t rounded = alignUp(std::max(over, minBytes), 1ULL << 20);
     if (neededBytes > m_maxFbBytes)
         return alignUp(neededBytes, 65536);
