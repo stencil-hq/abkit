@@ -142,11 +142,11 @@ inline guint runAfter(guint milliseconds, std::function<void()>&& function)
     });
 }
 
-// Runs a function on the main loop of the default context, from any thread, after those handed over before it.
+// Runs a function on the main loop of the default context, after earlier calls at the same priority.
 // (Not g_main_context_invoke(): called before the loop runs, that would run the function on the calling thread.)
-inline void runOnMainLoop(std::function<void()>&& function)
+inline void runOnMainLoop(std::function<void()>&& function, int priority = G_PRIORITY_DEFAULT)
 {
-    g_idle_add_full(G_PRIORITY_DEFAULT, [](gpointer data) -> gboolean {
+    g_idle_add_full(priority, [](gpointer data) -> gboolean {
         (*static_cast<std::function<void()>*>(data))();
         return G_SOURCE_REMOVE;
     }, new std::function<void()>(std::move(function)), [](gpointer data) {
