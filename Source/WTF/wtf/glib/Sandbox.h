@@ -24,9 +24,12 @@
 namespace WTF {
 
 WTF_EXPORT_PRIVATE bool isInsideFlatpak();
-WTF_EXPORT_PRIVATE bool isInsideUnsupportedContainer();
 WTF_EXPORT_PRIVATE bool isInsideSnap();
 WTF_EXPORT_PRIVATE bool shouldUseBubblewrap();
+#if ENABLE(BUBBLEWRAP_SANDBOX)
+WTF_EXPORT_PRIVATE const char* bubblewrapExecutable();
+WTF_EXPORT_PRIVATE const char* dbusProxyExecutable();
+#endif
 WTF_EXPORT_PRIVATE bool shouldUsePortal();
 WTF_EXPORT_PRIVATE bool checkFlatpakPortalVersion(int);
 WTF_EXPORT_PRIVATE bool flatpakPortalSupportsExposePids();
@@ -36,9 +39,12 @@ WTF_EXPORT_PRIVATE const UTF8CString& sandboxedUserRuntimeDirectory();
 } // namespace WTF
 
 using WTF::isInsideFlatpak;
-using WTF::isInsideUnsupportedContainer;
 using WTF::isInsideSnap;
 using WTF::shouldUseBubblewrap;
+#if ENABLE(BUBBLEWRAP_SANDBOX)
+using WTF::bubblewrapExecutable;
+using WTF::dbusProxyExecutable;
+#endif
 using WTF::shouldUsePortal;
 using WTF::checkFlatpakPortalVersion;
 using WTF::flatpakPortalSupportsExposePids;

@@ -292,7 +292,12 @@ TextResourceDecoder& DocumentWriter::decoder()
 {
     if (!m_decoder) {
         Ref frame = *m_frame;
-        Ref decoder = MIMETypeRegistry::isSupportedJSONMIMEType(m_mimeType) ? TextResourceDecoder::createUTF8() : TextResourceDecoder::create(TextResourceDecoder::contentTypeForMIMEType(m_mimeType), frame->settings().defaultTextEncodingName(), frame->settings().usesEncodingDetector());
+        auto contentType = TextResourceDecoder::contentTypeForMIMEType(m_mimeType);
+        // A local file carries no Content-Type charset, so an HTML file saved as UTF-8 that names
+        // no encoding (no BOM, no <meta charset>) would read in the system's legacy default
+        // (windows-1252: "·" shows as "Â·"). It reads as UTF-8; a BOM or <meta charset> still wins.
+        bool isLocalHTML = contentType == TextResourceDecoder::ContentType::HTML && protect(frame->document())->url().protocolIsFile();
+        Ref decoder = MIMETypeRegistry::isSupportedJSONMIMEType(m_mimeType) ? TextResourceDecoder::createUTF8() : TextResourceDecoder::create(contentType, isLocalHTML ? PAL::UTF8Encoding() : PAL::TextEncoding(frame->settings().defaultTextEncodingName()), frame->settings().usesEncodingDetector());
         m_decoder = decoder.copyRef();
         RefPtr parentFrame = dynamicDowncast<LocalFrame>(frame->tree().parent());
         // Set the hint encoding to the parent frame encoding only if

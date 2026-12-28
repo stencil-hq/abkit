@@ -339,4 +339,132 @@ void Block::sendInput(const InputStep& step)
     wpe_event_unref(event);
 }
 
+static unsigned shmModifiersToWpe(uint8_t mods)
+{
+    unsigned result = 0;
+    if (mods & shmModShift)
+        result |= WPE_MODIFIER_KEYBOARD_SHIFT;
+    if (mods & shmModCtrl)
+        result |= WPE_MODIFIER_KEYBOARD_CONTROL;
+    if (mods & shmModAlt)
+        result |= WPE_MODIFIER_KEYBOARD_ALT;
+    if (mods & shmModMeta)
+        result |= WPE_MODIFIER_KEYBOARD_META;
+    return result;
+}
+
+void Block::applyShmInput(const ShmInputEvent& item, std::string_view text)
+{
+    if (m_closed || !m_wpeView)
+        return;
+    auto* view = m_wpeView;
+    auto time = static_cast<guint32>(g_get_monotonic_time() / 1000);
+    unsigned mods = shmModifiersToWpe(item.modifiers);
+    auto kind = static_cast<ShmInputKind>(item.kind);
+
+    if ((kind == ShmInputKind::MouseButton && item.action != 0)
+        || (kind == ShmInputKind::Key && item.action != 0)
+        || kind == ShmInputKind::Text)
+        syncClipboard(m_host.display());
+
+    WPEEvent* event = nullptr;
+    switch (kind) {
+    case ShmInputKind::MouseMove: {
+        auto previous = std::exchange(m_pointer, std::make_pair(item.x, item.y));
+        double deltaX = previous ? item.x - previous->first : 0;
+        double deltaY = previous ? item.y - previous->second : 0;
+        event = wpe_event_pointer_move_new(WPE_EVENT_POINTER_MOVE, view, WPE_INPUT_SOURCE_MOUSE, time,
+            static_cast<WPEModifiers>(mods | m_pressedButtons), item.x, item.y, deltaX, deltaY);
+        break;
+    }
+    case ShmInputKind::Leave:
+        m_pointer = std::make_pair(-1.0, -1.0);
+        event = wpe_event_pointer_move_new(WPE_EVENT_POINTER_MOVE, view, WPE_INPUT_SOURCE_MOUSE, time,
+            static_cast<WPEModifiers>(mods | m_pressedButtons), -1.0, -1.0, 0, 0);
+        break;
+    case ShmInputKind::MouseButton: {
+        unsigned button = WPE_BUTTON_PRIMARY;
+        unsigned bit = WPE_MODIFIER_POINTER_BUTTON1;
+        switch (item.button) {
+        case 2:
+            button = WPE_BUTTON_MIDDLE;
+            bit = WPE_MODIFIER_POINTER_BUTTON2;
+            break;
+        case 3:
+            button = WPE_BUTTON_SECONDARY;
+            bit = WPE_MODIFIER_POINTER_BUTTON3;
+            break;
+        case 4:
+            button = 4;
+            bit = WPE_MODIFIER_POINTER_BUTTON4;
+            break;
+        case 5:
+            button = 5;
+            bit = WPE_MODIFIER_POINTER_BUTTON5;
+            break;
+        default:
+            break;
+        }
+        bool pressed = item.action != 0;
+        m_pointer = std::make_pair(item.x, item.y);
+        if (pressed)
+            m_pressedButtons |= bit;
+        else
+            m_pressedButtons &= ~bit;
+        event = wpe_event_pointer_button_new(pressed ? WPE_EVENT_POINTER_DOWN : WPE_EVENT_POINTER_UP, view, WPE_INPUT_SOURCE_MOUSE, time,
+            static_cast<WPEModifiers>(mods | m_pressedButtons), button, item.x, item.y, pressed ? std::max(item.clicks, 1u) : 0);
+        break;
+    }
+    case ShmInputKind::Wheel: {
+        bool stop = (item.flags & shmInputFlagStop) != 0 || item.action == 1;
+        bool precise = (item.flags & shmInputFlagPrecise) != 0 && item.action != 2;
+        if (stop) {
+            event = wpe_event_scroll_new(view, WPE_INPUT_SOURCE_MOUSE, time, static_cast<WPEModifiers>(mods | m_pressedButtons),
+                0, 0, TRUE, TRUE, item.x, item.y);
+        } else {
+            double divisor = precise ? scrollMultiplier : pixelsPerWheelLine;
+            event = wpe_event_scroll_new(view, WPE_INPUT_SOURCE_MOUSE, time, static_cast<WPEModifiers>(mods | m_pressedButtons),
+                -item.dx / divisor, -item.dy / divisor, precise ? TRUE : FALSE, FALSE, item.x, item.y);
+        }
+        break;
+    }
+    case ShmInputKind::Key: {
+        bool pressed = item.action != 0;
+        event = wpe_event_keyboard_new(pressed ? WPE_EVENT_KEYBOARD_KEY_DOWN : WPE_EVENT_KEYBOARD_KEY_UP, view, WPE_INPUT_SOURCE_KEYBOARD, time,
+            static_cast<WPEModifiers>(mods), item.keycode + 8, item.keysym);
+        break;
+    }
+    case ShmInputKind::Text: {
+        if (m_view && !text.empty()) {
+            std::string owned(text);
+            webkit_web_view_execute_editing_command_with_argument(m_view.get(), "InsertText", owned.c_str());
+        }
+        return;
+    }
+    case ShmInputKind::Touch: {
+        WPEEventType touchType = WPE_EVENT_TOUCH_MOVE;
+        switch (item.action) {
+        case 0:
+            touchType = WPE_EVENT_TOUCH_DOWN;
+            break;
+        case 1:
+            touchType = WPE_EVENT_TOUCH_MOVE;
+            break;
+        case 2:
+            touchType = WPE_EVENT_TOUCH_UP;
+            break;
+        default:
+            touchType = WPE_EVENT_TOUCH_CANCEL;
+            break;
+        }
+        event = wpe_event_touch_new(touchType, view, WPE_INPUT_SOURCE_TOUCHSCREEN, time, static_cast<WPEModifiers>(mods), item.clicks, item.x, item.y);
+        break;
+    }
+    }
+    if (!event)
+        return;
+    wpe_view_event(view, event);
+    wpe_event_unref(event);
+}
+
 } // namespace AgentHost

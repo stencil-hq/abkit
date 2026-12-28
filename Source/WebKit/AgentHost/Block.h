@@ -36,6 +36,7 @@
 
 #include "Host.h"
 #include "Image.h"
+#include "ShmArena.h"
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -56,8 +57,8 @@ public:
     Block(Host&, uint64_t identifier, unsigned width, unsigned height, double scale, GRef<WebKitNetworkSession>&&);
     ~Block();
 
-    // Makes the web view and starts loading `url` in it.
-    void open(const std::string& url);
+    // Makes the web view and starts loading `url` in it (`audioOutput`: route media/Web Audio to system audio).
+    void open(const std::string& url, bool audioOutput = false);
     // Makes the block a page's Web Inspector, whose page is in `view`, a view the engine made. It is shown, sized,
     // focused and fed input as any block is; closing it closes the inspector, and it closes with the inspector
     // (when the inspected block does).
@@ -247,6 +248,10 @@ private:
     // BlockInput.cpp
     void input(const Json&, const Reply&);
     void sendInput(const InputStep&);
+    void applyShmInput(const ShmInputEvent&, std::string_view text);
+    void applyShmViewport(uint32_t width, uint32_t height, double scale);
+    void applyShmFocus(bool focused);
+    void applyShmMuted(bool muted);
 
     // BlockCapture.cpp
     void capture(const Json&, const Reply&);
@@ -255,7 +260,7 @@ private:
     // Takes the frame as the capture's when it is of the capture's size, and says whether it did.
     bool takeStill(const std::shared_ptr<CaptureRequest>&, WPEBuffer*);
     // Returns whether the frame's buffer is kept (presented).
-    bool frameRendered(WPEBuffer*);
+    bool frameRendered(WPEBuffer*, const WPERectangle* damageRects, guint damageRectsCount);
     void finishCapture(const std::shared_ptr<CaptureRequest>&, std::optional<Still>&&, const char* error);
     static void cancelCaptureTimer(CaptureRequest&);
     // Ends the capture under way when its request failed meanwhile, so it holds up no other.
@@ -263,8 +268,11 @@ private:
 
     // BlockPresent.cpp
     struct Presentation {
-        // The client the frames go to; none for a presentation into a window.
+        // The client the frames go to (macOS Mach); none for window-only or shm-only presentation.
         std::shared_ptr<PresentClient> client;
+        // Optional cross-platform shared-memory arena (standalone for frame+input+audio, or paired with Mach/HWND
+        // as a low-latency control/input/cursor/audio upgrade).
+        std::shared_ptr<ShmChannel> shm;
 #if defined(_WIN32)
         // The client's window the block is presented into (`{"hwnd":N}`). Its web process presents there itself; a
         // frame that comes as a buffer is shown there by the host, which holds that buffer (`latest`) until the next.
@@ -280,14 +288,13 @@ private:
         uint32_t lastBuffer { 0 };
     };
     void present(const Json&, const Reply&);
-#if defined(_WIN32)
-    void presentIntoWindow(const Json& window, const Reply&);
-#endif
+    std::shared_ptr<ShmChannel> connectShmChannel(const Json& shmSpec, const Reply&);
+    void shmChannelGone(const ShmChannel&);
     // Ends any presentation and starts this one.
     void startPresenting(std::unique_ptr<Presentation>&&);
     // Ends the presentation, saying so to the client when `tellClient`.
     void stopPresenting(bool tellClient);
-    bool presentFrame(WPEBuffer*);
+    bool presentFrame(WPEBuffer*, const WPERectangle* damageRects, guint damageRectsCount);
     void presentedBuffersChanged(WPEBuffer** buffers, unsigned count);
     void cursorChanged(const char* name);
     // Whether frames are to be rendered: while presented and not capturing, and while a capture renders its frame.

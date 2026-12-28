@@ -109,9 +109,15 @@ A glibc engine runs on glibc 2.35 and later (Ubuntu 22.04, Debian 12, Fedora 36 
 libstdc++; a musl engine on musl 1.2.5 and later with nothing else from the system. The feature set is macOS's
 (media through GStreamer, Web Audio, MediaStream, WebRTC, MSE, WebCodecs, ClearKey Encrypted Media through
 OpenSSL, WebGL, PDF.js, speech through Flite, and Safari's TLS handshake), drawn in software. Off on Linux:
-WebGPU (the tree's only implementation is Metal's), WebAuthn (its UI-process code is Cocoa's), the bubblewrap
-sandbox and libhyphen, so `hyphens: auto` does not hyphenate (neither relocates). The Safari-matching runtime
-defaults of macOS apply on Linux too.
+WebGPU (the tree's only implementation is Metal's), WebAuthn (its UI-process code is Cocoa's) and libhyphen,
+so `hyphens: auto` does not hyphenate (it does not relocate). The Safari-matching runtime defaults of macOS
+apply on Linux too.
+
+Web processes run in WebKit's bubblewrap sandbox, with libseccomp in the package: the engine runs the
+machine's own `bwrap` (and `xdg-dbus-proxy` for the session bus), found on the `PATH`, and binds its own
+directory into the sandbox. Where `bwrap` is missing or cannot make its namespaces (user namespaces
+restricted, a container) web processes run without it; without `xdg-dbus-proxy` the sandbox has no session
+bus. `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1` turns it off.
 
 ## Windows
 

@@ -15,8 +15,15 @@ block to the target it is presented to already does nothing; to another one, end
   `{}` comes once the service was reached and sent `hello`; `failed` when it cannot be reached.
 - Windows: `{"hwnd":N}`, a window of the client's ([below](#windows)). The answer `{}` comes once the block's
   view was given the window; `invalid` when `N` is not a number or no window.
-- `{"socket":PATH}` (Linux) is reserved: answered `unsupported`. Each system answers the other's targets
-  `unsupported`.
+- Any system: `{"shm":{…}}`, an optional shared-memory arena (`ShmArena`, version 1) carrying one
+  uncompressed framebuffer (written by dirty regions, over-allocated on resize and trimmed on a deferred tick),
+  a lock-free 4096-entry input queue + UTF-8 text ring, a lock-free audio PCM ring, cursor/viewport/focus/mute
+  state, and an OS event trigger (Unix domain socket on POSIX, named auto-reset events on Windows) with an
+  active-burst window at `fps` so neither side triggers kernel events per frame. May be used standalone (Linux,
+  software/in-scene Windows, or macOS) or paired with `{"mach":NAME,"shm":{…}}` / `{"hwnd":N,"shm":{…}}` so
+  zero-copy GPU presentation handles frames while the arena handles input, ticks, cursor and audio.
+- `{"socket":PATH}` is reserved: answered `unsupported`. Each system answers the other's platform-specific
+  targets `unsupported`.
 
 A client that wants windows without speaking the Mach channel itself starts the engine's viewer
 ([viewer.md](viewer.md)) and presents blocks to it.

@@ -8,11 +8,13 @@
 # First writes the build's manifest abkit-build-manifest.txt (product,
 # version, channel, the source commit $GITHUB_REPOSITORY@$GITHUB_SHA, every
 # file's sha256, size, target and name) and signs it as
-# abkit-build-manifest.txt.sig with the Stencil release key in Cloud KMS
-# through `gcloud`, which the workflow has authenticated as codesign-ci
-# (google-github-actions/auth), then checks the signature against the pinned
-# public key below: a build that cannot be signed is not published. Clients
-# (omp, Tern) install only builds whose manifest verifies.
+# abkit-build-manifest.txt.sig with the Stencil release key, which only the
+# codesign service (stencil-hq/platform, apps/codesign) may use: it signs when
+# a maintainer GPG-signed commit $GITHUB_SHA, and admits $CODESIGN_TOKEN, the
+# workflow's ID token as codesign-ci (google-github-actions/auth). Then checks
+# the signature against the pinned public key below: a build that cannot be
+# signed is not published. Clients (omp, Tern) install only builds whose
+# manifest verifies.
 #
 # Then authenticates with the job's GitHub OIDC token (the workflow needs
 # `permissions: id-token: write`) for audience $BUILD_AUDIENCE (default
@@ -41,12 +43,14 @@ if [[ ! ${GITHUB_SHA:-} =~ ^[0-9a-f]{40}$ || ! ${GITHUB_REPOSITORY:-} =~ ^[A-Za-
 fi
 : "${ACTIONS_ID_TOKEN_REQUEST_URL:?not set: run in GitHub Actions with permissions: id-token: write}"
 : "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:?not set: run in GitHub Actions with permissions: id-token: write}"
+: "${CODESIGN_TOKEN:?not set: the ID token of codesign-ci for the codesign service}"
 # A prerelease (`1.2.0-rc.1`) is a canary build: clients following stable never
 # take it.
 channel=stable
 [[ ${version%%+*} != *-* ]] || channel=canary
 url=${BUILD_URL:-https://build.stencil.so}
 audience=${BUILD_AUDIENCE:-build.stencil.so}
+codesign_url=https://codesign-841329421224.us-central1.run.app
 
 # The Stencil release key's public half (Cloud KMS
 # projects/stencil-base/locations/us/keyRings/codesign/cryptoKeys/stencil-labs-authenticode/cryptoKeyVersions/1),
@@ -128,9 +132,16 @@ if (($(wc -c <"$manifest") > 65536)); then
 fi
 # The signed message: the context line, then the manifest bytes.
 { printf 'stencil.build-manifest.v1\n' && cat "$manifest"; } >"$work/message.bin"
-gcloud kms asymmetric-sign --project stencil-base --location us --keyring codesign \
-	--key stencil-labs-authenticode --version 1 --digest-algorithm sha256 \
-	--input-file "$work/message.bin" --signature-file "$signature"
+run_token=$(curl -fsS --retry 4 -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+	"$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$codesign_url" | jq -r .value)
+echo "::add-mask::$run_token"
+jq -n --arg token "$run_token" \
+	--arg commit "$(git cat-file commit "$GITHUB_SHA" | base64 -w0)" \
+	--arg digest "$(openssl dgst -sha256 -binary "$work/message.bin" | base64 -w0)" \
+	'{token: $token, commit: $commit, digest: $digest}' |
+	curl --fail-with-body -sS --retry 4 -H "Authorization: Bearer $CODESIGN_TOKEN" \
+		-H 'Content-Type: application/json' --data-binary @- "$codesign_url/sign" |
+	jq -r .signature | base64 -d >"$signature"
 printf '%s\n' "$release_key" >"$work/release-key.pem"
 if ! openssl dgst -sha256 -verify "$work/release-key.pem" -signature "$signature" "$work/message.bin" >/dev/null; then
 	echo "$0: the manifest's signature does not verify under the pinned release key; not publishing" >&2

@@ -223,9 +223,9 @@ void Host::handleFrame(std::string&& payload)
         // `contextMenu`: blocks report the context menus their pages leave to the engine. `live`: `input` takes
         // a user's steps as they come. `inspect`: a block's Web Inspector opens in a block of its own.
         // `systemClipboard`: the hello may make the clipboard the system's.
-        std::string ops = "\"browser\",\"dom\",\"console\",\"network\",\"responsive\",\"contextMenu\",\"live\",\"inspect\"";
-#if defined(__APPLE__) || defined(_WIN32)
-        ops += ",\"present\"";
+        std::string ops = "\"browser\",\"dom\",\"console\",\"network\",\"responsive\",\"contextMenu\",\"live\",\"inspect\",\"present\",\"shm\"";
+#if defined(__APPLE__) || defined(__linux__)
+        ops += ",\"audio\"";
 #endif
         // `preconnect`: the op that connects to a server ahead of a page's load.
         // `background`: a client can hide an idle page from the display.
@@ -392,6 +392,17 @@ void Host::open(const Json& operation, const Reply& reply)
         }
     }
 
+    bool audioOutput = false;
+    if (auto audio = operation.get("audio"); audio && !audio.isNull()) {
+        auto mode = audio.isString() ? audio.toString() : std::string();
+        if (mode == "system")
+            audioOutput = true;
+        else if (mode != "none" && !mode.empty()) {
+            reply->invalid("open: `audio` must be \"system\", \"none\", or null");
+            return;
+        }
+    }
+
     auto session = sessionForProfile(profile);
     if (!session) {
         reply->failed("open: the profile's website data store could not be made");
@@ -400,7 +411,7 @@ void Host::open(const Json& operation, const Reply& reply)
     uint64_t identifier = ++m_lastBlock;
     auto block = std::make_shared<Block>(*this, identifier, width, height, scale, std::move(session));
     m_blocks.emplace(identifier, block);
-    block->open(url);
+    block->open(url, audioOutput);
 
     auto answer = Json::object();
     answer.setNumber("block", static_cast<double>(identifier));
@@ -531,27 +542,27 @@ std::shared_ptr<PresentClient> Host::presentClient(const Json& target, const Rep
     // Windows presents into windows (Block::presentIntoWindow()), never to a client of its own.
 #if defined(_WIN32)
     if (!target.isObject()) {
-        reply->invalid("present: `to` is a target (`{\"hwnd\":N}`) or null");
+        reply->invalid("present: `to` is a target (`{\"hwnd\":N}` or `{\"shm\":{…}}`) or null");
         return nullptr;
     }
     if (target.get("mach") || target.get("socket")) {
-        reply->unsupported("present: this host presents into windows only (Windows)");
+        reply->unsupported("present: this host presents into windows or shm arenas (Windows)");
         return nullptr;
     }
-    reply->invalid("present: `to` names a window (`{\"hwnd\":N}`)");
+    reply->invalid("present: `to` names a window (`{\"hwnd\":N}`) or shared-memory arena (`{\"shm\":{…}}`)");
     return nullptr;
 #else
     if (!target.isObject()) {
-        reply->invalid("present: `to` is a target (`{\"mach\":NAME}`) or null");
+        reply->invalid("present: `to` is a target (`{\"mach\":NAME}` or `{\"shm\":{…}}`) or null");
         return nullptr;
     }
     if (target.get("hwnd") || target.get("socket")) {
-        reply->unsupported("present: this host presents to Mach services only (macOS)");
+        reply->unsupported("present: this host presents to Mach services (macOS) or shm arenas");
         return nullptr;
     }
     auto service = target.stringMember("mach");
     if (!service || service->empty()) {
-        reply->invalid("present: `to` names a Mach service (`{\"mach\":NAME}`)");
+        reply->invalid("present: `to` names a Mach service (`{\"mach\":NAME}`) or shared-memory arena (`{\"shm\":{…}}`)");
         return nullptr;
     }
 #if !defined(__APPLE__)

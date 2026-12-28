@@ -13,8 +13,11 @@ other pasteboard formats. All other tests leave the system pasteboard untouched.
 import base64
 import importlib.util
 import json
+import mmap
 import os
 from pathlib import Path
+import select
+import socket
 import struct
 import subprocess
 import sys
@@ -222,12 +225,12 @@ def right_click(host, block, x, y, live=False):
 def test_welcome(executable, helper):
     for system in (False, True):
         with Host(executable, system) as host:
-            require({"contextMenu", "live", "inspect", "present", "background"}.issubset(host.ops), f"missing ops: {host.ops}")
+            require({"contextMenu", "live", "inspect", "present", "shm", "background"}.issubset(host.ops), f"missing ops: {host.ops}")
             require(("systemClipboard" in host.ops) == system, f"wrong clipboard negotiation: {host.ops}")
             require(host.welcome.get("revision", 0) >= 1, f"no protocol revision: {host.welcome}")
             build = host.welcome.get("build", {})
             require(build.get("commit") and build.get("date"), f"no build identity: {host.welcome}")
-    return "contextMenu live inspect present background; systemClipboard only when requested; revision and build reported"
+    return "contextMenu live inspect present shm background; systemClipboard only when requested; revision and build reported"
 
 
 def test_keys(executable, helper):
@@ -565,6 +568,239 @@ def test_inspector_menu(executable, helper):
     return f"DOM row reports structured items; chose {choice['label']!r} -> {{}}"
 
 
+def test_shm(executable, helper):
+    SHM_MAGIC = 0x414253484D303031
+    SHM_CTL_SIZE = 655360
+    INPUT_RING_OFFSET = 4096
+    INPUT_RING_CAPACITY = 4096
+    TEXT_RING_OFFSET = INPUT_RING_OFFSET + INPUT_RING_CAPACITY * 64
+    TEXT_RING_BYTES = 65536
+    FLAG_FRAMEBUFFER = 1 << 0
+    FLAG_INPUT = 1 << 1
+    FLAG_AUDIO = 1 << 2
+    FLAG_PIXEL_RGBA8 = 1 << 3
+
+    page_html = """<!doctype html><style>
+    body { margin: 0; background: #fff; }
+    #box { position: absolute; left: 40px; top: 40px; width: 40px; height: 40px; background: #000; }
+    #field { position: absolute; left: 20px; top: 120px; width: 200px; height: 30px; }
+    </style><div id=box></div><input id=field value=""><script>
+    window.clicks = [];
+    document.addEventListener('mousedown', e => window.clicks.push([Math.round(e.clientX), Math.round(e.clientY)]));
+    </script>"""
+
+    def create_ctl(directory, tag, flags, fps=60, active_ms=250, trim_ms=300):
+        ctl_path = os.path.join(directory, f"{tag}.ctl")
+        fb_prefix = os.path.join(directory, tag)
+        sock_path = os.path.join(directory, f"{tag}.s")
+        fd = os.open(ctl_path, os.O_RDWR | os.O_CREAT | os.O_TRUNC, 0o600)
+        os.ftruncate(fd, SHM_CTL_SIZE)
+        mm = mmap.mmap(fd, SHM_CTL_SIZE, mmap.MAP_SHARED, mmap.PROT_READ | mmap.PROT_WRITE)
+        struct.pack_into("<QII", mm, 0, SHM_MAGIC, 1, flags)
+        struct.pack_into("<IIII", mm, 16, 0, os.getpid(), 0, 1)
+        struct.pack_into("<I", mm, 40, SHM_CTL_SIZE)
+        struct.pack_into("<IIII", mm, 64, fps, active_ms, 0, 0)
+        struct.pack_into("<QI", mm, 208, 256 << 20, trim_ms)
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        srv.bind(sock_path)
+        srv.listen(1)
+        srv.settimeout(5.0)
+        spec = {
+            "version": 1,
+            "ctl": ctl_path,
+            "fbPrefix": fb_prefix,
+            "event": sock_path,
+            "flags": flags,
+            "fps": fps,
+            "activeMs": active_ms,
+            "trimMs": trim_ms,
+        }
+        return fd, mm, srv, fb_prefix, spec
+
+    def wait_frame(mm, after_seq):
+        def probe():
+            seq, = struct.unpack_from("<Q", mm, 128)
+            if seq > after_seq and (seq & 1) == 0:
+                w, h, stride, dcount, doverflow = struct.unpack_from("<IIIII", mm, 152)
+                gen, = struct.unpack_from("<I", mm, 192)
+                cap, = struct.unpack_from("<Q", mm, 200)
+                if gen > 0 and w > 0 and h > 0:
+                    rects = [struct.unpack_from("<IIII", mm, 448 + i * 16) for i in range(min(dcount, 64))]
+                    return (seq, w, h, stride, gen, cap, doverflow, rects)
+            return None
+        return eventually(probe, f"shm frame after seq {after_seq}")
+
+    def read_pixel(fb_prefix, gen, cap, stride, x, y):
+        path = f"{fb_prefix}.fb.{gen}"
+        with open(path, "rb") as f:
+            with mmap.mmap(f.fileno(), cap, mmap.MAP_SHARED, mmap.PROT_READ) as fb:
+                off = y * stride + x * 4
+                return tuple(fb[off:off + 4])
+
+    with tempfile.TemporaryDirectory(prefix="abshm-e2e-", dir="/tmp") as tmp, Host(executable) as host:
+        # Also confirm optional `audio: "system"` is accepted cleanly on open (and backwards-compatible when omitted).
+        audio_block = host.call("open", url="about:blank", width=320, height=200, audio="system")["block"]
+        require(host.call("close", block=audio_block) == {}, "close audio block failed")
+        block = host.page(page_html)
+        require(host.call("viewport", block=block, width=400, height=300, scale=1) == {}, "initial viewport failed")
+        flags = FLAG_FRAMEBUFFER | FLAG_INPUT | FLAG_AUDIO | FLAG_PIXEL_RGBA8
+        fd, mm, srv, fb_prefix, spec = create_ctl(tmp, "main", flags)
+        peer = None
+        try:
+            accepted = {}
+            def accept_worker():
+                accepted["sock"], _ = srv.accept()
+                accepted["sock"].setblocking(False)
+            t = threading.Thread(target=accept_worker, daemon=True)
+            t.start()
+            require(host.call("present", block=block, to={"shm": spec}) == {}, "present shm failed")
+            t.join(timeout=5.0)
+            peer = accepted.get("sock")
+            require(peer is not None, "ABHost did not connect to shm wake socket")
+
+            # 1. Initial full frame into over-allocated 4 MiB fb.1.
+            seq1, w, h, stride, gen1, cap1, dover1, _ = wait_frame(mm, 0)
+            require((w, h, gen1) == (400, 300, 1), f"unexpected initial frame: {(w, h, gen1)}")
+            require(cap1 >= 4 << 20, f"expected >=4 MiB over-alloc, got {cap1}")
+            struct.pack_into("<Q", mm, 136, seq1)  # client_ack_seq
+            struct.pack_into("<I", mm, 196, gen1)  # client_fb_generation
+            px_box = read_pixel(fb_prefix, gen1, cap1, stride, 60, 60)
+            px_bg = read_pixel(fb_prefix, gen1, cap1, stride, 10, 10)
+            require(px_box[:3] == (0, 0, 0) and px_bg[:3] == (255, 255, 255), f"wrong initial pixels: {px_box}, {px_bg}")
+
+            # 2. Dirty-region partial update: change only #box (40x40) from black to red!
+            host.evaluate(block, "() => { document.getElementById('box').style.background = '#ff0000'; }")
+            seq2, w2, h2, stride2, gen2, cap2, dover2, rects2 = wait_frame(mm, seq1)
+            require((w2, h2, gen2) == (400, 300, 1), f"unexpected dirty frame dims: {(w2, h2, gen2)}")
+            require(dover2 == 0 and len(rects2) >= 1, f"expected partial dirty rects, got overflow={dover2} rects={rects2}")
+            dirty_area = sum(rw * rh for _, _, rw, rh in rects2)
+            require(dirty_area < (w2 * h2) // 2, f"dirty area too large: {dirty_area} vs {w2 * h2}")
+            px_box2 = read_pixel(fb_prefix, gen2, cap2, stride2, 60, 60)
+            require(px_box2[0] >= 240 and px_box2[1] <= 15 and px_box2[2] <= 15, f"dirty box not red: {px_box2}")
+            struct.pack_into("<Q", mm, 136, seq2)
+
+            # 3. In-place resize within over-allocated 4 MiB capacity (600x400 = 960 KiB <= 4 MiB): ZERO realloc!
+            struct.pack_into("<III", mm, 264, 600, 400, 1000)
+            struct.pack_into("<I", mm, 256, 1)  # viewport_seq = 1
+            seq3, w3, h3, stride3, gen3, cap3, _, _ = eventually(
+                lambda: (f := wait_frame(mm, seq2)) if struct.unpack_from("<I", mm, 152)[0] == 600 else None,
+                "in-place shm resize to 600x400",
+            )
+            require((w3, h3, gen3) == (600, 400, 1), f"in-place resize reallocated: {(w3, h3, gen3)}")
+            struct.pack_into("<Q", mm, 136, seq3)
+
+            # 4. Over-resize growth beyond 4 MiB capacity (1600x1200 = 7.68 MiB -> over-allocated >= 11 MiB, gen=2).
+            struct.pack_into("<III", mm, 264, 1600, 1200, 1000)
+            struct.pack_into("<I", mm, 256, 2)  # viewport_seq = 2
+            def grown_frame():
+                seq, = struct.unpack_from("<Q", mm, 128)
+                w, h = struct.unpack_from("<II", mm, 152)
+                gen, = struct.unpack_from("<I", mm, 192)
+                cap, = struct.unpack_from("<Q", mm, 200)
+                return (seq, w, h, gen, cap) if (seq & 1) == 0 and (w, h) == (1600, 1200) and gen >= 2 else None
+            seq4, _, _, gen4, cap4 = eventually(grown_frame, "grown shm framebuffer 1600x1200")
+            require(cap4 >= (11 << 20), f"expected over-allocated >=11 MiB for 7.68 MiB frame, got {cap4}")
+            struct.pack_into("<Q", mm, 136, seq4)
+            struct.pack_into("<I", mm, 196, gen4)
+
+            # 5. Deferred trim on shrink (back to 300x200 = 240 KiB, trimMs=300): stays gen4 briefly, then trims!
+            struct.pack_into("<III", mm, 264, 300, 200, 1000)
+            struct.pack_into("<I", mm, 256, 3)  # viewport_seq = 3
+            def shrunk_frame():
+                seq, = struct.unpack_from("<Q", mm, 128)
+                w, h = struct.unpack_from("<II", mm, 152)
+                return seq if (seq & 1) == 0 and (w, h) == (300, 200) else None
+            seq5 = eventually(shrunk_frame, "shrunk shm frame 300x200")
+            struct.pack_into("<Q", mm, 136, seq5)
+            def trimmed():
+                gen, = struct.unpack_from("<I", mm, 192)
+                cap, = struct.unpack_from("<Q", mm, 200)
+                trims, = struct.unpack_from("<I", mm, 224)
+                return (gen, cap, trims) if gen > gen4 and trims >= 1 and cap <= (5 << 20) else None
+            gen_trim, cap_trim, trim_count = eventually(trimmed, "deferred shm framebuffer trim")
+            struct.pack_into("<I", mm, 196, gen_trim)
+
+            # 6. Idle sleep + single wake event + lock-free input queue & UTF-8 text ring!
+            eventually(lambda: struct.unpack_from("<I", mm, 72)[0] == 1, "host_sleeping == 1 after activeMs")
+            wakes_before, = struct.unpack_from("<Q", mm, 96)
+            host.evaluate(block, "() => document.getElementById('field').focus()")
+            # Enqueue mouse move + mouse down + mouse up + UTF-8 text commit in ONE batch (zero JSON input!).
+            write_idx, = struct.unpack_from("<Q", mm, 352)
+            def push_ev(kind, action=0, button=0, mods=0, clicks=0, keycode=0, keysym=0, x=0.0, y=0.0, text=b""):
+                nonlocal write_idx
+                text_off = 0
+                if text:
+                    tpos, = struct.unpack_from("<Q", mm, 368)
+                    text_off = tpos & (TEXT_RING_BYTES - 1)
+                    mm[TEXT_RING_OFFSET + text_off:TEXT_RING_OFFSET + text_off + len(text)] = text
+                    struct.pack_into("<Q", mm, 368, tpos + len(text))
+                slot = write_idx & (INPUT_RING_CAPACITY - 1)
+                struct.pack_into("<BBBBIIIQddddHHI", mm, INPUT_RING_OFFSET + slot * 64,
+                                 kind, action, button, mods, clicks, keycode, keysym, 0, x, y, 0.0, 0.0,
+                                 len(text), 0, text_off)
+                write_idx += 1
+            push_ev(1, x=60.0, y=60.0)
+            push_ev(2, action=1, button=1, clicks=1, x=60.0, y=60.0)
+            push_ev(2, action=0, button=1, clicks=1, x=60.0, y=60.0)
+            push_ev(5, text="hi 🚀".encode("utf-8"))
+            struct.pack_into("<Q", mm, 352, write_idx)
+            # Single wake byte wakes sleeping host; all 4 events drain in one burst!
+            peer.send(b"\x01")
+            eventually(lambda: host.evaluate(block, "() => document.getElementById('field').value") == "hi 🚀",
+                       "shm UTF-8 text commit")
+            clicks = host.evaluate(block, "() => window.clicks")
+            require([60, 60] in clicks, f"shm click not received: {clicks}")
+            wakes_after, = struct.unpack_from("<Q", mm, 96)
+            require(wakes_after >= wakes_before + 1, "expected host_wake_count to increment on sleep wakeup")
+
+            # 6b. Continuous active burst: while host is awake, pushing 10 more moves requires ZERO extra OS wakes!
+            wakes_hot_before, = struct.unpack_from("<Q", mm, 96)
+            for i in range(10):
+                push_ev(1, x=70.0 + i, y=60.0)
+            struct.pack_into("<Q", mm, 352, write_idx)
+            eventually(lambda: struct.unpack_from("<Q", mm, 360)[0] == write_idx, "host drained hot-burst inputs")
+            wakes_hot_after, = struct.unpack_from("<Q", mm, 96)
+            require(wakes_hot_after == wakes_hot_before,
+                    f"expected 0 extra OS wakes during active burst, got {wakes_hot_after - wakes_hot_before}")
+
+            # Clean stop.
+            require(host.call("present", block=block, to=None) == {}, "present null failed")
+        finally:
+            if peer is not None:
+                peer.close()
+            srv.close()
+            mm.close()
+            os.close(fd)
+
+        # 7. Hybrid mode: Mach zero-copy IOSurface + shm input/control (FLAG_FRAMEBUFFER=0 -> 0 bytes fb!).
+        with Presentation(helper) as receiver:
+            fd2, mm2, srv2, _, spec2 = create_ctl(tmp, "hybrid", FLAG_INPUT | FLAG_AUDIO)
+            peer2 = None
+            try:
+                accepted2 = {}
+                t2 = threading.Thread(target=lambda: accepted2.update(sock=srv2.accept()[0]), daemon=True)
+                t2.start()
+                require(host.call("present", block=block, to={"mach": receiver.service, "shm": spec2}) == {},
+                        "hybrid mach+shm present failed")
+                t2.join(timeout=5.0)
+                peer2 = accepted2.get("sock")
+                require(peer2 is not None, "ABHost did not connect to hybrid shm socket")
+                # Mach still delivers zero-copy IOSurface frames while shm allocates 0 framebuffer!
+                receiver.wait(lambda m: m.get("hello"), "hybrid Mach hello")
+                frame = receiver.wait(lambda m: m.get("block") == block and m.get("width", 0) > 0, "hybrid Mach frame")
+                require(frame["width"] > 0 and frame["height"] > 0, f"hybrid Mach frame invalid: {frame}")
+                require(struct.unpack_from("<I", mm2, 192)[0] == 0, "hybrid mode should not allocate shm framebuffer")
+            finally:
+                if peer2 is not None:
+                    peer2.close()
+                srv2.close()
+                mm2.close()
+                os.close(fd2)
+
+    return (f"dirty={dirty_area}/{w2 * h2}px; in-place resize gen=1; grow={cap4 >> 20}MiB; "
+            f"deferred trim->{cap_trim >> 20}MiB (trims={trim_count}); sleep+wake+UTF8 input; hybrid mach+shm")
+
+
 TESTS = {
     "welcome": test_welcome,
     "keys": test_keys,
@@ -576,6 +812,7 @@ TESTS = {
     "capture-scale": test_capture_scale,
     "inspect": test_inspect,
     "inspector-menu": test_inspector_menu,
+    "shm": test_shm,
 }
 
 
@@ -596,7 +833,7 @@ def main():
         require(os.access(executable, os.X_OK), f"not an executable: {executable}")
         with tempfile.TemporaryDirectory(prefix="abkit-e2e-") as directory:
             helper = str(Path(directory) / "present")
-            if any(test in names for test in ("inspect", "inspector-menu")):
+            if any(test in names for test in ("inspect", "inspector-menu", "shm")):
                 source = Path(__file__).resolve().parent / "e2e" / "present.c"
                 subprocess.run(["/usr/bin/xcrun", "clang", "-std=c11", "-O2", "-Wall", "-Wextra",
                                 str(source), "-framework", "CoreFoundation", "-framework", "IOSurface",

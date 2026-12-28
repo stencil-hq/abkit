@@ -12,9 +12,13 @@
 # playback interfaces, <model>'s interface and navigator.standalone, the partitioned HTTP cache,
 # PaymentRequest without a payment method, color management (lcms2); speech synthesis, which
 # speaks through Flite here, linked in with its voices (macOS has the system's synthesizer).
+# The bubblewrap sandbox is on, with libseccomp in the package: the engine runs the machine's own
+# bwrap and xdg-dbus-proxy, found on the PATH (else at the paths given here), binds its own
+# directory into the sandbox, and runs web processes unsandboxed where bwrap is missing or cannot
+# make its namespaces (Sandbox.cpp).
 #
 # Off, as on macOS: the GPU process and DMA-BUF frames (GBM; frames cross as shared memory; libdrm
-# is on only for the DRM formats the Linux code names), the bubblewrap sandbox (bwrap and xdg-dbus-proxy are not relocatable), spell checking,
+# is on only for the DRM formats the Linux code names), spell checking,
 # WebXR, WebDriver, autocapitalize, libhyphen (its dictionaries are found by absolute path),
 # ATK (the accessibility bus), libbacktrace, sysprof and journald, and Thunder.
 # Off on Linux only: WebGPU, whose one implementation in the tree is Metal, and WebAuthn (with the
@@ -74,7 +78,8 @@ exec cmake -S "$root" -B "$build" -G Ninja $launcher \
 	-DENABLE_WPE_LEGACY_API=OFF -DENABLE_WPE_QT_API=OFF \
 	-DUSE_ATK=OFF -DUSE_FLITE=ON -DUSE_GBM=OFF -DUSE_LIBBACKTRACE=OFF -DUSE_LIBDRM=ON \
 	-DUSE_LIBHYPHEN=OFF -DUSE_SYSPROF_CAPTURE=OFF -DUSE_LCMS=ON -DUSE_JPEGXL=ON \
-	-DENABLE_BUBBLEWRAP_SANDBOX=OFF -DENABLE_VIDEO=ON -DENABLE_WEB_AUDIO=ON -DUSE_GSTREAMER=ON -DUSE_GSTREAMER_GL=OFF \
+	-DENABLE_BUBBLEWRAP_SANDBOX=ON -DBWRAP_EXECUTABLE=/usr/bin/bwrap -DDBUS_PROXY_EXECUTABLE=/usr/bin/xdg-dbus-proxy \
+	-DENABLE_VIDEO=ON -DENABLE_WEB_AUDIO=ON -DUSE_GSTREAMER=ON -DUSE_GSTREAMER_GL=OFF \
 	-DENABLE_MEDIA_STREAM=ON -DENABLE_MEDIA_RECORDER=ON -DENABLE_WEB_CODECS=ON -DENABLE_MEDIA_SOURCE=ON -DENABLE_MEDIA_SOURCE_IN_WORKERS=ON \
 	-DENABLE_WEB_RTC=ON -DENABLE_WEBGPU=OFF \
 	-DENABLE_SPEECH_SYNTHESIS=ON -DENABLE_SPELLCHECK=OFF -DENABLE_GAMEPAD=ON -DENABLE_WEB_AUTHN=OFF \

@@ -258,16 +258,22 @@ G_DEFINE_FINAL_TYPE(AgentHostView, agent_host_view, WPE_TYPE_VIEW)
 struct RenderedFrame {
     WPEView* view;
     WPEBuffer* buffer;
+    std::vector<WPERectangle> damageRects;
 };
 
-static gboolean agentHostViewRenderBuffer(WPEView* view, WPEBuffer* buffer, const WPERectangle*, guint, GError**)
+static gboolean agentHostViewRenderBuffer(WPEView* view, WPEBuffer* buffer, const WPERectangle* damageRects, guint damageRectsCount, GError**)
 {
     // The engine expects to hear about the frame after this call returned.
-    auto* frame = new RenderedFrame { WPE_VIEW(g_object_ref(view)), WPE_BUFFER(g_object_ref(buffer)) };
+    std::vector<WPERectangle> rects;
+    if (damageRects && damageRectsCount)
+        rects.assign(damageRects, damageRects + damageRectsCount);
+    auto* frame = new RenderedFrame { WPE_VIEW(g_object_ref(view)), WPE_BUFFER(g_object_ref(buffer)), std::move(rects) };
     g_idle_add_full(G_PRIORITY_DEFAULT, [](gpointer data) -> gboolean {
         auto* frame = static_cast<RenderedFrame*>(data);
         auto* view = AGENT_HOST_VIEW(frame->view);
-        bool kept = view->frameHandler && *view->frameHandler && (*view->frameHandler)(frame->buffer);
+        const WPERectangle* rectsPtr = frame->damageRects.empty() ? nullptr : frame->damageRects.data();
+        auto rectsCount = static_cast<guint>(frame->damageRects.size());
+        bool kept = view->frameHandler && *view->frameHandler && (*view->frameHandler)(frame->buffer, rectsPtr, rectsCount);
         if (!kept) {
             wpe_view_buffer_rendered(frame->view, frame->buffer);
             wpe_view_buffer_released(frame->view, frame->buffer);

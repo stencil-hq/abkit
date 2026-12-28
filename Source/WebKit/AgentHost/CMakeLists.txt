@@ -19,6 +19,7 @@ set(ABHost_SOURCES
     Platform.cpp
     Present.cpp
     ScriptRuntime.cpp
+    ShmArena.cpp
     Transport.cpp
     main.cpp
 )

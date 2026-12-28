@@ -41,17 +41,44 @@ bool isInsideFlatpak()
 }
 
 #if ENABLE(BUBBLEWRAP_SANDBOX)
-bool isInsideUnsupportedContainer()
+// The engine is relocatable: it runs on machines other than the one it was built on, so the
+// programs its sandbox runs are looked up on the PATH first, then at the build's paths.
+// Found once and kept for the process's lifetime; null when the machine has none.
+static const char* findSandboxProgram(const char* name, const char* buildPath)
 {
-    static bool inContainer = g_file_test("/run/.containerenv", G_FILE_TEST_EXISTS);
-    static int supportedContainer = -1;
+    if (char* found = g_find_program_in_path(name))
+        return found;
+    if (g_file_test(buildPath, G_FILE_TEST_IS_EXECUTABLE))
+        return buildPath;
+    return nullptr;
+}
 
-    // Being in a container does not mean sub-containers cannot work. It depends upon various details such as
-    // docker vs podman, which permissions are given, is it privileged or unprivileged, and are unprivileged user namespaces enabled.
-    // So this just does a basic test of if `bwrap` runs successfully.
-    if (inContainer && supportedContainer == -1) {
+const char* bubblewrapExecutable()
+{
+    static const char* executable = findSandboxProgram("bwrap", BWRAP_EXECUTABLE);
+    return executable;
+}
+
+const char* dbusProxyExecutable()
+{
+    static const char* executable = findSandboxProgram("xdg-dbus-proxy", DBUS_PROXY_EXECUTABLE);
+    return executable;
+}
+
+// Whether bwrap can make the sandbox's namespaces here. It may be missing, or refused them
+// (unprivileged user namespaces restricted, a container), and a sandbox that cannot start takes
+// every web process with it, so bwrap is tried once first; where it fails, web processes run
+// without the sandbox.
+static bool bubblewrapWorks()
+{
+    static bool works = [] {
+        const char* bwrap = bubblewrapExecutable();
+        if (!bwrap) {
+            WTFLogAlways("Bubblewrap is not installed, sandboxing will be disabled.");
+            return false;
+        }
         const char* bwrapArgs[] = {
-            BWRAP_EXECUTABLE,
+            bwrap,
             "--ro-bind", "/", "/",
             "--proc", "/proc",
             "--dev", "/dev",
@@ -62,12 +89,12 @@ bool isInsideUnsupportedContainer()
         int waitStatus = 0;
         gboolean spawnSucceeded = g_spawn_sync(nullptr, const_cast<char**>(bwrapArgs), nullptr,
             G_SPAWN_STDERR_TO_DEV_NULL, nullptr, nullptr, nullptr, nullptr, &waitStatus, nullptr);
-        supportedContainer = spawnSucceeded && g_spawn_check_exit_status(waitStatus, nullptr);
-        if (!supportedContainer)
-            WTFLogAlways("Bubblewrap does not work inside of this container, sandboxing will be disabled.");
-    }
-
-    return inContainer && !supportedContainer;
+        bool succeeded = spawnSucceeded && g_spawn_check_exit_status(waitStatus, nullptr);
+        if (!succeeded)
+            WTFLogAlways("Bubblewrap does not work here, sandboxing will be disabled.");
+        return succeeded;
+    }();
+    return works;
 }
 #endif
 
@@ -83,7 +110,7 @@ bool isInsideSnap()
 bool shouldUseBubblewrap()
 {
 #if ENABLE(BUBBLEWRAP_SANDBOX)
-    return !isInsideFlatpak() && !isInsideSnap() && !isInsideUnsupportedContainer();
+    return !isInsideFlatpak() && !isInsideSnap() && bubblewrapWorks();
 #else
     return false;
 #endif

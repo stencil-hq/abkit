@@ -34,7 +34,7 @@ Tern's `agent` engine are two).
 ## Envelope
 
 - `{"hello":{}}` is answered
-  `{"welcome":{"ops":["browser","dom","console","network","responsive","contextMenu","live","inspect","present","preconnect","background"],"revision":2,"build":{"commit":"dfd39ac3e5f","date":"2026-11-20T08:10:00Z"}}}`.
+  `{"welcome":{"ops":["browser","dom","console","network","responsive","contextMenu","live","inspect","present","shm","audio","preconnect","background"],"revision":2,"build":{"commit":"dfd39ac3e5f","date":"2026-11-20T08:10:00Z"}}}`.
   `revision` is the protocol's revision: it goes up with each fix or change a client may need to rely on, so a
   client that needs one refuses an older host (one without `revision` is revision 0); a new capability is listed
   in `ops` instead. `build` names the host's build: `commit` is the source's commit (`-dirty` when it was built
@@ -46,9 +46,11 @@ Tern's `agent` engine are two).
   `dom` says the `dom` op exists; `console` and `network` say those event families are reported; `responsive`
   says the host watches whether pages answer ([Responsiveness](#responsiveness)); `contextMenu` says blocks report
   the context menus their pages leave to the engine ([events.md](events.md)); `live` says `input` takes a user's
-  steps as they come; `inspect` says the `inspect` op exists; `present` (macOS, Windows) says blocks can be
+  steps as they come;   `inspect` says the `inspect` op exists; `present` says blocks can be
   presented to another process
-  ([presentation.md](presentation.md)); `preconnect` and `background` say the ops of those names exist.
+  ([presentation.md](presentation.md)); `shm` says blocks support the optional shared-memory arena
+  presentation and low-latency input/control channel; `audio` (macOS, Linux) says `open` accepts
+  `"audio": "system"`; `preconnect` and `background` say the ops of those names exist.
 - `{"hello":{"clipboard":"system"}}`, from a client that shows the host's pages to its user, makes the clipboard
   of the host's pages the system's (macOS: the general pasteboard): what they copy goes there, what other apps
   put there they paste, and the `clipboard` op reads and writes it. The welcome then lists `systemClipboard`;
@@ -66,7 +68,7 @@ A block is one web view. Ids are positive integers, never reused in a process. E
 
 | Op | Fields | Answer |
 |---|---|---|
-| `open` | `url` (default `about:blank`), `width`, `height` (CSS px, 1..16384, default 1280×800), `scale` (device px per CSS px, 0.25..8, default 1), `profile` (name, default `"agent"`; `null` for a store of its own); `owner` and `show` are accepted and ignored | `{"block","url"}` once the view exists |
+| `open` | `url` (default `about:blank`), `width`, `height` (CSS px, 1..16384, default 1280×800), `scale` (device px per CSS px, 0.25..8, default 1), `profile` (name, default `"agent"`; `null` for a store of its own), `audio` (`"system"` to play audio to the system output, default silent); `owner` and `show` are accepted and ignored | `{"block","url"}` once the view exists |
 | `close`, `release` | | `{}`; the view is destroyed, and the web process of an unresponsive page ended |
 | `blocks` | | `{"blocks":[{"block","url","title","owner":null,"shown","driven":true}]}`; `shown` is true while the block is presented |
 | `state` | | `{"url","title","loading","progress","back","forward","width","height","shown","focused","responsive","error"}`; `shown` is true while the block is presented, `focused` is what `focus` last said (default true), `responsive` is false while the page is unresponsive |
@@ -76,7 +78,7 @@ A block is one web view. Ids are positive integers, never reused in a process. E
 | `events` | `after` (default 0), `wait` (default false) | `{"events":[…],"next","dropped"}`; each event has `seq`, counted from 1; the last 4096 are kept. With `wait`, answered only once there is an event after `after` (or with `not_found` when the block closes); one waiting call per block: a new `events` call answers the waiting one with what it has (possibly nothing). The events: [events.md](events.md) |
 | `focus` | `value` (boolean) | `{}`; whether the view holds the keyboard. True (the default) is what a driven page must see: focused in an active window whatever happens. A presenting client sets false while its block does not have the keyboard |
 | `background` | `value` (boolean) | `{}`; `true` hides an idle page, `false` (the default) restores it. Repeating the same value has no effect. Neither `focus` nor the presentation target changes |
-| `present` | `to`: a target (macOS `{"mach":NAME}`, Windows `{"hwnd":N}`), or `null` to stop | `{}` once the target is reached; `failed` when it cannot be, `invalid` for a window that is none ([presentation.md](presentation.md)) |
+| `present` | `to`: a target (macOS `{"mach":NAME}`, Windows `{"hwnd":N}`, any platform `{"shm":{…}}`, or hybrid `{"mach":NAME,"shm":{…}}` / `{"hwnd":N,"shm":{…}}`), or `null` to stop | `{}` once the target is reached; `failed` when it cannot be, `invalid` for a window that is none ([presentation.md](presentation.md)) |
 | `inspect` | | `{"block"}`: the page's Web Inspector, opened in a block of its own (the one open already, when it is). That block takes `present`, `viewport`, `focus`, `input`, `events` and `menu` (others answer `unsupported`); `close` closes the inspector, and the block closes with the inspected one |
 | `menu` | `item` (an `id`) | `{}`; the item chosen of the last menu a `contextMenu` event with `items` asked for ([events.md](events.md)) |
 | `clear` | `profile` (a name) | `{}` once that profile's website data (cookies, storage, caches) is erased; a profile never opened, or without data, is no error; `null` is `invalid` (a store of a block's own goes with its block). Blocks open on the profile stay open and find the data gone |
@@ -90,8 +92,9 @@ The page then sees `document.visibilityState` change to `hidden`, and the engine
 frames. There is no fixed background rate. Use this only for an idle, unpresented block, after outstanding
 work finishes. Send `false` before driving, capturing or presenting it again: those operations do not restore
 it, and work waiting for a frame may stall while hidden. The host dispatches the visibility change before
-answering or forwarding later calls on that block. It does not wait for page scripts to finish handling
-`visibilitychange`. Hidden pages are subject to WebKit's background memory limits.
+answering or forwarding later calls on that block. Shared-memory input is not queued behind the change:
+wait for the `background` reply before sending it. The host does not wait for page scripts to finish
+handling `visibilitychange`. Hidden pages are subject to WebKit's background memory limits.
 
 ## Page
 
