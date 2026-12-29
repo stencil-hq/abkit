@@ -31,6 +31,7 @@
 #include "BundledTLSBackend.h"
 #include "NetworkProcess.h"
 #include "NetworkSession.h"
+#include <gio/gio.h>
 
 #if USE(GCRYPT)
 #include <pal/crypto/gcrypt/Initialization.h>
@@ -42,6 +43,9 @@ class NetworkProcessMainSoup final: public AuxiliaryProcessMainBase<NetworkProce
 public:
     bool platformInitialize() override
     {
+        // GIO can initialize this type from a worker at the same time libsoup initializes
+        // SoupSession on the main thread, causing a GObject type lock / GOnce deadlock.
+        g_type_ensure(G_TYPE_INET_SOCKET_ADDRESS);
 #if USE(GCRYPT)
         PAL::GCrypt::initialize();
 #endif
