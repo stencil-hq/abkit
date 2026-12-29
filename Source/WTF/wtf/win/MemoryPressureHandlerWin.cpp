@@ -27,6 +27,7 @@
 #include <wtf/MemoryPressureHandler.h>
 
 #include <psapi.h>
+#include <utility>
 #include <wtf/FastMalloc.h>
 #include <wtf/MainThread.h>
 #include <wtf/NeverDestroyed.h>
@@ -56,16 +57,21 @@ void MemoryPressureHandler::beginWaitingForLowMemoryNotification()
 
 void MemoryPressureHandler::windowsLowMemoryNotificationFired()
 {
-    m_lowMemoryWaitHandle = nullptr;
+    if (HANDLE waitHandle = std::exchange(m_lowMemoryWaitHandle, nullptr))
+        ::UnregisterWaitEx(waitHandle, nullptr);
 
     if (!m_installed || !m_lowMemoryHandle)
         return;
 
-    BOOL memoryLow;
+    BOOL memoryLow = FALSE;
 
     if (QueryMemoryResourceNotification(m_lowMemoryHandle.get(), &memoryLow) && memoryLow) {
         setMemoryPressureStatus(SystemMemoryPressureStatus::Critical);
         releaseMemory(Critical::Yes);
+        // LowMemoryResourceNotification is level-triggered and stays signaled while memory is
+        // low; re-arming immediately would spin the main thread. windowsMeasurementTimerFired()
+        // re-arms the wait once memory recovers.
+        return;
     }
     beginWaitingForLowMemoryNotification();
 }
@@ -74,13 +80,16 @@ void MemoryPressureHandler::windowsMeasurementTimerFired()
 {
     setMemoryPressureStatus(SystemMemoryPressureStatus::Normal);
 
-    BOOL memoryLow;
+    BOOL memoryLow = FALSE;
 
     if (m_lowMemoryHandle && QueryMemoryResourceNotification(m_lowMemoryHandle.get(), &memoryLow) && memoryLow) {
         setMemoryPressureStatus(SystemMemoryPressureStatus::Critical);
         releaseMemory(Critical::Yes);
         return;
     }
+
+    if (m_installed && m_lowMemoryHandle)
+        beginWaitingForLowMemoryNotification();
 
 #if CPU(X86)
     PROCESS_MEMORY_COUNTERS_EX counters;
